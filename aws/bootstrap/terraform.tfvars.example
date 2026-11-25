@@ -1,0 +1,5 @@
+# Example values only. Do not commit real terraform.tfvars files.
+aws_region          = "ap-northeast-2"
+state_bucket_suffix = ""
+github_org          = "bespin-CORE"
+infra_repo_name     = "infra"

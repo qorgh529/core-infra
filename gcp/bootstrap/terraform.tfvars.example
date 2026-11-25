@@ -1,0 +1,6 @@
+# Example values only. Do not commit real GCP project IDs.
+gcp_project_id      = "vetcore-dr-example-000000"
+gcp_region          = "asia-northeast3"
+state_bucket_suffix = ""
+github_org          = "bespin-CORE"
+infra_repo_name     = "infra"

@@ -1,0 +1,2 @@
+# Example values only. Do not commit real terraform.tfvars files.
+aws_region = "ap-northeast-2"

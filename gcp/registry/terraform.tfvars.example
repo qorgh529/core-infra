@@ -1,0 +1,7 @@
+# Example values only. Do not commit real GCP project IDs or project numbers.
+gcp_project_id   = "vetcore-dr-example-000000"
+gcp_region       = "asia-northeast3"
+wif_pool_name    = "projects/000000000000/locations/global/workloadIdentityPools/vetcore-prod-wif-pool"
+github_org       = "bespin-CORE"
+app_repo_name    = "app"
+keep_image_count = 20

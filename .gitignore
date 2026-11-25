@@ -1,0 +1,29 @@
+# Terraform local state and working directories
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Sensitive variable files and plan outputs (public repo security)
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+*.tfplan
+*.tfplan.json
+*.plan
+
+# Override files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Allow example variable files and lockfiles
+!*.tfvars.example
+!.terraform.lock.hcl
+
+# OS / editor artifacts
+.DS_Store
+*.swp

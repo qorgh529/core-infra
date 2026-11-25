@@ -1,0 +1,20 @@
+# Example values only. Do not commit real VPC/subnet IDs or production CIDRs.
+aws_region                    = "ap-northeast-2"
+vpc_id                        = "vpc-00000000000000000"
+private_db_subnet_ids         = ["subnet-00000000000000001", "subnet-00000000000000002"]
+gcp_psa_cidr                  = "10.200.16.0/20"
+eks_cluster_security_group_id = ""
+rds_engine_version            = "8.4.4"
+rds_instance_class            = "db.t3.small"
+rds_allocated_storage         = 20
+rds_max_allocated_storage     = 50
+rds_multi_az                  = false
+rds_db_name                   = "vetcore"
+rds_username                  = "vetcore_admin"
+backup_retention_period       = 7
+deletion_protection           = true
+skip_final_snapshot                    = false
+sns_topic_arn                          = ""
+rds_cpu_alarm_threshold                = 80
+rds_free_storage_alarm_threshold_bytes = 2147483648
+rds_connections_alarm_threshold        = 100

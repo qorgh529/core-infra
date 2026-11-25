@@ -1,0 +1,15 @@
+# Example values only (RFC 5737 documentation IPs). Do not commit real IPs or PSKs.
+aws_region             = "ap-northeast-2"
+vpc_id                 = "vpc-00000000000000000"
+vpn_gateway_id         = "vgw-00000000000000000"
+private_route_table_id = "rtb-00000000000000000"
+vpn_tunnel_count       = 2
+gcp_asn                = 65010
+gcp_havpn_interface_ips = [
+  "203.0.113.10",
+]
+tunnel_inside_cidrs = [
+  "169.254.100.0/30",
+  "169.254.101.0/30",
+]
+sns_topic_arn = ""

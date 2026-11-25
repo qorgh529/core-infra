@@ -1,0 +1,10 @@
+# Common variables example (actual values live in state bucket tfvars/common.tfvars)
+# Do NOT commit real terraform.tfvars files or secrets.
+
+project       = "vetcore"
+env           = "prod"
+team          = "aws2-core"
+owner         = "platform"
+cost_center   = "aws-team2-core"
+managed_by    = "terraform"
+lifecycle_tag = "persistent"

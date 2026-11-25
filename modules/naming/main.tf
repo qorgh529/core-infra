@@ -1,0 +1,152 @@
+locals {
+  prefix = "${var.project}-${var.cloud}-${var.env}"
+
+  # Base tags/labels applied at provider level (tier and lifecycle are applied per resource)
+  common_meta = {
+    project     = lower(var.project)
+    env         = lower(var.env)
+    cloud       = lower(var.cloud)
+    dr_role     = lower(var.dr_role)
+    team        = lower(var.team)
+    owner       = lower(var.owner)
+    cost_center = lower(var.cost_center)
+    managed_by  = lower(var.managed_by)
+  }
+
+  tiers = toset(["web", "app", "db", "cmn"])
+
+  tier_tags = {
+    for t in local.tiers : t => {
+      tier      = t
+      lifecycle = lower(var.lifecycle_tag)
+    }
+  }
+
+  # Standard resource names (naming-convention & 2nd mentoring 17-root spec)
+  names = {
+    # AWS Common / Network
+    vpc                = "${local.prefix}-pri-cmn-vpc"
+    igw                = "${local.prefix}-pub-cmn-igw"
+    public_subnet_base = "${local.prefix}-pub-cmn-subnet"
+    app_subnet_base    = "${local.prefix}-pri-app-subnet"
+    db_subnet_base     = "${local.prefix}-pri-db-subnet"
+    public_rt          = "${local.prefix}-pub-cmn-rt"
+    private_rt         = "${local.prefix}-pri-cmn-rt"
+    natgw_a            = "${local.prefix}-pub-cmn-natgw-a"
+    nat_eip_a          = "${local.prefix}-pub-cmn-eip-nat-a"
+    vgw                = "${local.prefix}-pri-cmn-vgw"
+    vpn_gcp            = "${local.prefix}-pri-cmn-vpn-gcp"
+    cgw_gcp_base       = "${local.prefix}-pri-cmn-cgw-gcp"
+    ec2_mgmt           = "${local.prefix}-pri-cmn-ec2-mgmt"
+    ec2_mgmt_sg        = "${local.prefix}-pri-cmn-sg-mgmt"
+    ec2_mgmt_role      = "${local.prefix}-sec-cmn-role-mgmt"
+    dnsfw_rds          = "${local.prefix}-pri-cmn-dnsfw-rds"
+    tfstate_s3         = "${var.project}-aws-${var.env}-sec-cmn-s3-tfstate"
+    tfstate_kms_alias  = "alias/${var.project}-aws-${var.env}-sec-cmn-kms-tfstate"
+    ci_plan_role       = "${local.prefix}-sec-cmn-role-ci-plan"
+    ci_push_role       = "${local.prefix}-sec-cmn-role-ci-push"
+    ecr_was            = "${var.project}/was"
+    ecr_web            = "${var.project}/web"
+
+    # AWS IAM & IRSA (EKS is created manually; IAM/IRSA managed by Terraform)
+    eks_cluster         = "${local.prefix}-pri-app-eks"
+    eks_cluster_role    = "${local.prefix}-sec-app-role-eks-cluster"
+    eks_node_role       = "${local.prefix}-sec-app-role-eks-node"
+    karpenter_node_role = "${local.prefix}-sec-app-role-karpenter-node"
+    karpenter_sqs       = "${local.prefix}-sec-app-sqs-karpenter"
+    irsa_lbc            = "${local.prefix}-sec-app-iam-lbc"
+    irsa_keda           = "${local.prefix}-sec-app-iam-keda"
+    irsa_karpenter      = "${local.prefix}-sec-app-iam-karpenter"
+    irsa_eso            = "${local.prefix}-sec-app-iam-eso"
+    irsa_monitoring     = "${local.prefix}-sec-app-iam-monitoring"
+
+    # AWS DB & Cache
+    rds_mysql                = "${local.prefix}-sec-db-rds-primary"
+    rds_sng                  = "${local.prefix}-sec-db-rds-sng"
+    rds_pg                   = "${local.prefix}-sec-db-rds-pg"
+    rds_sg                   = "${local.prefix}-sec-db-sg-rds"
+    rds_kms_alias            = "alias/${local.prefix}-sec-db-kms-rds"
+    rds_dump_role            = "${local.prefix}-sec-db-role-dump"
+    redis_session            = "${local.prefix}-sec-app-redis-session"
+    redis_sng                = "${local.prefix}-sec-app-redis-sng"
+    redis_sg                 = "${local.prefix}-sec-app-sg-redis"
+    aws_secret_db_app        = "${var.project}/${var.env}/db/app"
+    aws_secret_db_repl       = "${var.project}/${var.env}/db/repl"
+    aws_secret_mail          = "${var.project}/${var.env}/mail"
+    aws_secret_redis         = "${var.project}/${var.env}/redis"
+    aws_secret_monitoring_rw = "${var.project}/${var.env}/monitoring/remote-write"
+
+    # AWS Edge / Web
+    alb_ext        = "${local.prefix}-pub-web-alb"
+    alb_sg_cf      = "${local.prefix}-pub-web-sg-cf"
+    alb_sg_r53hc   = "${local.prefix}-pub-web-sg-r53hc"
+    acm_alb        = "${local.prefix}-pub-web-acm-alb"
+    acm_cf         = "${local.prefix}-pub-web-acm-cf"
+    r53_hc_primary = "${local.prefix}-pub-web-r53-hc-primary"
+    waf_web_acl    = "${local.prefix}-pub-web-waf"
+    cloudfront     = "${local.prefix}-pub-web-cf"
+    cf_vpc_origin  = "${local.prefix}-pub-web-vpcorigin"
+
+    # AWS Observability (CloudWatch Alarms & SNS — managed infra only; Grafana+VM handles Pod/APM)
+    sns_alert          = "${local.prefix}-sec-cmn-sns-alert"
+    cw_r53hc           = "${local.prefix}-sec-cmn-cw-r53hc"
+    cw_alb_5xx         = "${local.prefix}-sec-web-cw-alb-5xx"
+    cw_rds_cpu         = "${local.prefix}-sec-db-cw-rds-cpu"
+    cw_rds_storage     = "${local.prefix}-sec-db-cw-rds-storage"
+    cw_rds_connections = "${local.prefix}-sec-db-cw-rds-conn"
+    cw_vpn_tunnel_base = "${local.prefix}-sec-cmn-cw-vpn"
+
+    # GCP Common / Network / VPN
+    tfstate_gcs         = "${var.project}-gcp-${var.env}-sec-cmn-gcs-tfstate"
+    gcp_app_subnet      = "${local.prefix}-pri-app-subnet"
+    gcp_psa             = "${local.prefix}-sec-db-psa"
+    gcp_nat_router      = "${local.prefix}-pri-cmn-router-nat"
+    gcp_nat             = "${local.prefix}-pri-cmn-nat"
+    gcp_fw_iap_ssh      = "${local.prefix}-pri-cmn-fw-allow-iap"
+    gcp_fw_allow_hc     = "${local.prefix}-pri-cmn-fw-allow-hc"
+    gcp_vm_mgmt         = "${local.prefix}-pri-cmn-vm-mgmt"
+    gcp_havpn           = "${local.prefix}-pri-cmn-havpn"
+    gcp_vpn_router      = "${local.prefix}-pri-cmn-router-vpn"
+    gcp_peer_aws        = "${local.prefix}-pri-cmn-peer-aws"
+    gcp_vpn_tunnel_base = "${local.prefix}-pri-cmn-vpn-aws"
+    gcp_ar_repo         = "${local.prefix}-pri-cmn-ar"
+
+    # GCP DB & Secrets
+    gcp_sql_mysql                 = "${local.prefix}-sec-db-sql-standby"
+    gcp_dms_src_rds               = "${local.prefix}-sec-db-dms-src-rds"
+    gcp_dms_dst_sql               = "${local.prefix}-sec-db-dms-dst-sql"
+    gcp_dms_job                   = "${local.prefix}-sec-db-dms-job"
+    gcp_dump_bucket               = "${local.prefix}-sec-db-gcs-dump"
+    gcp_secret_db_app             = "${var.project}-${var.env}-db-app"
+    gcp_secret_mail               = "${var.project}-${var.env}-mail"
+    gcp_secret_monitoring_grafana = "${var.project}-${var.env}-monitoring-grafana"
+
+    # GCP Web / Edge & Cloud Monitoring
+    gcp_lb_ip           = "${local.prefix}-pub-web-lb-ip"
+    gcp_lb_url_map      = "${local.prefix}-pub-web-lb"
+    gcp_lb_http_proxy   = "${local.prefix}-pub-web-lb-http"
+    gcp_lb_https_proxy  = "${local.prefix}-pub-web-lb-https"
+    gcp_lb_fr80         = "${local.prefix}-pub-web-lb-fr80"
+    gcp_lb_fr443        = "${local.prefix}-pub-web-lb-fr443"
+    gcp_notice_bucket   = "${local.prefix}-pub-web-gcs-notice"
+    gcp_notice_backend  = "${local.prefix}-pub-web-lb-bb-notice"
+    gcp_lb_bs_app       = "${local.prefix}-pub-web-lb-bs-app"
+    gcp_lb_hc_app       = "${local.prefix}-pub-web-lb-hc-app"
+    gcp_cert            = "${local.prefix}-pub-web-cert"
+    gcp_cert_map        = "${local.prefix}-pub-web-cert-map"
+    gcp_cert_dnsauth    = "${local.prefix}-pub-web-cert-dnsauth"
+    gcp_uptime_dr       = "${local.prefix}-pub-web-uptime-dr"
+    gcp_alert_uptime_dr = "${local.prefix}-sec-web-alert-uptime-dr"
+    gcp_alert_dms_lag   = "${local.prefix}-sec-db-alert-dms-lag"
+    gcp_alert_vpn       = "${local.prefix}-sec-cmn-alert-vpn"
+
+    # GCP Service Accounts & WIF (shortened per 6~30 / 32 char limit)
+    gcp_sa_gke_node = "${var.project}-${var.env}-gke-node"
+    gcp_sa_eso      = "${var.project}-${var.env}-eso"
+    gcp_sa_grafana  = "${var.project}-${var.env}-grafana"
+    gcp_sa_ci_push  = "${var.project}-${var.env}-ci-push"
+    gcp_sa_ci_plan  = "${var.project}-${var.env}-ci-plan"
+    gcp_wif_pool    = "${var.project}-${var.env}-wif-pool"
+    gcp_wif_github  = "${var.project}-${var.env}-wif-github"
+  }
+}

@@ -1,0 +1,12 @@
+# Example values only. Do not commit real GCP project IDs, domains, or emails.
+gcp_project_id        = "vetcore-dr-example-000000"
+gcp_region            = "asia-northeast3"
+gcp_zone              = "asia-northeast3-a"
+notice_bucket_suffix  = ""
+enable_https_cert     = false
+domain_name           = "vetcore.example.com"
+gke_neg_name          = ""
+alert_email_addresses = ["ops-alert@example.com"]
+enable_uptime_check   = false
+uptime_check_host     = "dr.vetcore.example.com"
+uptime_check_path     = "/"

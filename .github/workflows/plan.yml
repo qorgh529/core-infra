@@ -1,0 +1,157 @@
+name: Terraform PR Check & Safe Plan
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "aws/**"
+      - "gcp/**"
+      - "modules/**"
+      - ".tflint.hcl"
+      - ".terraform-version"
+      - "Makefile"
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+# Public repo security:
+# - Never use pull_request_target
+# - Never upload plan files as Artifacts
+# - Print only summary counts and resource address/action list (no attribute values, IDs, ARNs, or IPs)
+
+jobs:
+  static-checks:
+    name: Static Checks (fmt, common_variables, validate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version_file: .terraform-version
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Check common_variables.tf consistency across all 17 roots
+        run: make check-common-vars
+
+      - name: Validate all 17 roots
+        run: make validate-all
+
+  plan:
+    name: Safe Read-Only Plan
+    needs: static-checks
+    # Skip credentialed plan for fork PRs (static checks only)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        root:
+          - aws/bootstrap
+          - aws/registry
+          - aws/vpc
+          - aws/vpn
+          - aws/edge
+          - aws/iam
+          - aws/irsa
+          - aws/db
+          - aws/cache
+          - aws/traffic
+          - gcp/bootstrap
+          - gcp/registry
+          - gcp/vpc
+          - gcp/vpn
+          - gcp/iam
+          - gcp/db
+          - gcp/traffic
+    concurrency:
+      group: plan-${{ matrix.root }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed root
+        id: changed
+        run: |
+          if git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -Eq "^(${{ matrix.root }}/|modules/naming/)"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Terraform
+        if: steps.changed.outputs.run == 'true'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version_file: .terraform-version
+          terraform_wrapper: false
+
+      - name: Configure AWS Read-Only OIDC Credentials
+        if: steps.changed.outputs.run == 'true' && startsWith(matrix.root, 'aws/')
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-2
+
+      - name: Authenticate GCP Read-Only WIF Credentials
+        if: steps.changed.outputs.run == 'true' && startsWith(matrix.root, 'gcp/')
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_PLAN_SA_EMAIL }}
+
+      - name: Fetch tfvars and run safe plan (-lock=false)
+        if: steps.changed.outputs.run == 'true'
+        env:
+          AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
+          GCP_STATE_BUCKET: ${{ vars.GCP_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          root="${{ matrix.root }}"
+          cloud="${root%%/*}"
+          area="${root##*/}"
+          if [ "$cloud" = "aws" ]; then
+            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
+          else
+            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
+          fi
+
+          terraform -chdir="${root}" init -input=false >/dev/null
+          set +e
+          terraform -chdir="${root}" plan -lock=false -input=false -no-color \
+            -var-file=common.tfvars -var-file=terraform.tfvars \
+            -out=ci.tfplan >/dev/null 2>plan.err
+          rc=$?
+          set -e
+
+          if [ "$rc" -ne 0 ]; then
+            echo "Plan failed for ${root} (exit code ${rc}). Detailed logs are masked for public repo safety."
+            exit "$rc"
+          fi
+
+          terraform -chdir="${root}" show -json ci.tfplan > "${root}/ci.tfplan.json"
+          echo "### Plan Summary: \`${root}\`"
+          jq -r '
+            .resource_changes // [] |
+            map(select(.change.actions != ["no-op"] and .change.actions != ["read"])) |
+            if length == 0 then
+              "No changes."
+            else
+              "Total changes: \(length)\n" +
+              (map("- `\(.address)`: \(.change.actions | join(","))") | join("\n"))
+            end
+          ' "${root}/ci.tfplan.json"
+
+          # Immediately remove plan & tfvars files (never upload as artifact)
+          rm -f "${root}/ci.tfplan" "${root}/ci.tfplan.json" "${root}/common.tfvars" "${root}/terraform.tfvars"

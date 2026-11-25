@@ -1,0 +1,118 @@
+name: Terraform Drift Detection (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      root:
+        description: "Target Terraform root (e.g., aws/vpc, gcp/db)"
+        required: true
+        type: choice
+        options:
+          - aws/bootstrap
+          - aws/registry
+          - aws/vpc
+          - aws/vpn
+          - aws/edge
+          - aws/iam
+          - aws/irsa
+          - aws/db
+          - aws/cache
+          - aws/traffic
+          - gcp/bootstrap
+          - gcp/registry
+          - gcp/vpc
+          - gcp/vpn
+          - gcp/iam
+          - gcp/db
+          - gcp/traffic
+      timing:
+        description: "Execution timing (before teardown or after bring-up)"
+        required: true
+        type: choice
+        options:
+          - before-teardown
+          - after-bringup
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: drift-${{ inputs.root }}
+  cancel-in-progress: false
+
+jobs:
+  drift-check:
+    name: Drift Check (${{ inputs.root }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version_file: .terraform-version
+          terraform_wrapper: false
+
+      - name: Configure AWS Read-Only OIDC Credentials
+        if: startsWith(inputs.root, 'aws/')
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_PLAN_ROLE_ARN }}
+          aws-region: ap-northeast-2
+
+      - name: Authenticate GCP Read-Only WIF Credentials
+        if: startsWith(inputs.root, 'gcp/')
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_CI_PLAN_SA_EMAIL }}
+
+      - name: Run drift plan (-lock=false -detailed-exitcode)
+        id: drift
+        env:
+          AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
+          GCP_STATE_BUCKET: ${{ vars.GCP_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          root="${{ inputs.root }}"
+          cloud="${root%%/*}"
+          area="${root##*/}"
+          if [ "$cloud" = "aws" ]; then
+            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
+          else
+            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
+          fi
+
+          terraform -chdir="${root}" init -input=false >/dev/null
+          set +e
+          terraform -chdir="${root}" plan -lock=false -detailed-exitcode -input=false -no-color \
+            -var-file=common.tfvars -var-file=terraform.tfvars >/dev/null 2>&1
+          rc=$?
+          set -e
+
+          rm -f "${root}/common.tfvars" "${root}/terraform.tfvars"
+          echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
+          echo "Drift check exit code for ${root} (${{ inputs.timing }}): ${rc}"
+
+      - name: Notify Slack on Drift or Error
+        if: steps.drift.outputs.exit_code != '0' && secrets.SLACK_WEBHOOK_URL != ''
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          EXIT_CODE: ${{ steps.drift.outputs.exit_code }}
+        run: |
+          if [ "$EXIT_CODE" = "2" ]; then
+            STATUS="DRIFT DETECTED (exit 2) — 폴더 담당자 확인 필요"
+          else
+            STATUS="ERROR (exit ${EXIT_CODE}) — CI/CD 담당자 확인 필요"
+          fi
+          curl -fsSL -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"[VetCore Drift] \`${{ inputs.root }}\` (${{ inputs.timing }}): ${STATUS}\"}" \
+            "$SLACK_WEBHOOK_URL"
+
+      - name: Fail job on error (exit 1)
+        if: steps.drift.outputs.exit_code == '1'
+        run: exit 1
