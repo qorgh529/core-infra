@@ -99,11 +99,15 @@ jobs:
           echo "Drift check exit code for ${root} (${{ inputs.timing }}): ${rc}"
 
       - name: Notify Slack on Drift or Error
-        if: steps.drift.outputs.exit_code != '0' && secrets.SLACK_WEBHOOK_URL != ''
+        if: steps.drift.outputs.exit_code != '0'
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           EXIT_CODE: ${{ steps.drift.outputs.exit_code }}
         run: |
+          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+            echo "SLACK_WEBHOOK_URL is not configured; skipping Slack notification."
+            exit 0
+          fi
           if [ "$EXIT_CODE" = "2" ]; then
             STATUS="DRIFT DETECTED (exit 2) — 폴더 담당자 확인 필요"
           else
