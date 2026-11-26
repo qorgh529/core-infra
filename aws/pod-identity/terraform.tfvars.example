@@ -1,3 +1,0 @@
-# Example values only. Do not commit real terraform.tfvars files.
-aws_region       = "ap-northeast-2"
-eks_cluster_name = "vetcore-aws-prod-pri-app-eks"

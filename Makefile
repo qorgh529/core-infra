@@ -4,37 +4,32 @@ SHELL := /usr/bin/env bash
 AWS_STATE_BUCKET ?= vetcore-aws-prod-sec-cmn-s3-tfstate
 GCP_STATE_BUCKET ?= vetcore-gcp-prod-sec-cmn-gcs-tfstate
 
-ROOT_DIRS := \
-	aws/bootstrap \
-	aws/registry \
-	aws/vpc \
-	aws/vpn \
-	aws/edge \
-	aws/iam \
-	aws/pod-identity \
-	aws/db \
-	aws/cache \
-	aws/traffic \
-	gcp/bootstrap \
-	gcp/registry \
-	gcp/vpc \
-	gcp/vpn \
-	gcp/iam \
-	gcp/db \
-	gcp/traffic
+# 4 roots: bootstrap (per cloud) + one env root per cloud calling modules/<cloud>/*
+ROOT_DIRS := bootstrap/aws bootstrap/gcp envs/aws-prod envs/gcp-prod
 
-.PHONY: help check fmt fmt-check check-common-vars validate-all tflint plan plan-downstream
+# Every file holding the shared common variables (roots + child modules)
+COMMON_VAR_FILES := $(wildcard bootstrap/*/common_variables.tf envs/*/common_variables.tf modules/aws/*/common_variables.tf modules/gcp/*/common_variables.tf)
+
+# PHASE=1 -> enable_cluster_resources=false (before EKS/GKE), PHASE=2 -> true (after manual cluster creation)
+PHASE ?= 1
+CLUSTER_FLAG = -var=enable_cluster_resources=$(if $(filter 2,$(PHASE)),true,false)
+
+.PHONY: help check fmt fmt-check check-common-vars validate validate-all tflint clean \
+	plan plan-bootstrap-aws plan-bootstrap-gcp plan-aws plan-gcp \
+	plan-aws-phase1 plan-aws-phase2 plan-gcp-phase1 plan-gcp-phase2
 
 help:
-	@echo "VetCore Infra Makefile (17 roots: AWS 10 + GCP 7)"
-	@echo "  make check                    - fmt-check, common_variables.tf hash check, validate-all, tflint"
-	@echo "  make fmt                      - terraform fmt -recursive"
-	@echo "  make fmt-check                - terraform fmt -check -recursive"
-	@echo "  make check-common-vars        - verify all 17 roots share identical common_variables.tf"
-	@echo "  make validate-all             - terraform init -backend=false && validate across all 17 roots"
-	@echo "  make tflint                   - run tflint if installed"
-	@echo "  make plan DIR=aws/vpc [OUT=]  - fetch tfvars from state bucket and run terraform plan (no apply)"
-	@echo "  make plan-downstream DIR=...  - run read-only plan on downstream dependent roots"
+	@echo "VetCore Infra Makefile (4 roots: bootstrap/aws, bootstrap/gcp, envs/aws-prod, envs/gcp-prod)"
+	@echo "  make check                  - fmt-check, check-common-vars, validate, tflint"
+	@echo "  make fmt | fmt-check        - terraform fmt (-check) -recursive"
+	@echo "  make check-common-vars      - verify identical common_variables.tf across roots and child modules"
+	@echo "  make validate               - terraform init -backend=false && validate for the 4 roots"
+	@echo "  make plan-aws [PHASE=1|2]   - read-only plan for envs/aws-prod (PHASE=2 -> enable_cluster_resources=true)"
+	@echo "  make plan-gcp [PHASE=1|2]   - read-only plan for envs/gcp-prod"
+	@echo "  make plan-aws-phase1|plan-aws-phase2|plan-gcp-phase1|plan-gcp-phase2"
+	@echo "  make plan-bootstrap-aws|plan-bootstrap-gcp"
+	@echo "  make plan DIR=<root> [OUT=] - generic read-only plan (apply is always manual, never via make)"
+	@echo "  make clean                  - remove .terraform/ working dirs"
 
 fmt:
 	terraform fmt -recursive
@@ -44,16 +39,13 @@ fmt-check:
 
 check-common-vars:
 	@set -euo pipefail; \
-	hashes=$$(sha256sum $(addsuffix /common_variables.tf,$(ROOT_DIRS)) | awk '{print $$1}' | sort -u); \
-	count=$$(echo "$$hashes" | wc -l); \
-	if [ "$$count" -ne 1 ]; then \
-		echo "ERROR: common_variables.tf differs across roots!"; \
-		sha256sum $(addsuffix /common_variables.tf,$(ROOT_DIRS)); \
-		exit 1; \
+	hashes=$$(sha256sum $(COMMON_VAR_FILES) | awk '{print $$1}' | sort -u); \
+	if [ "$$(echo "$$hashes" | wc -l)" -ne 1 ]; then \
+		echo "ERROR: common_variables.tf differs!"; sha256sum $(COMMON_VAR_FILES); exit 1; \
 	fi; \
-	echo "OK: All 17 roots share identical common_variables.tf ($$hashes)"
+	echo "OK: $(words $(COMMON_VAR_FILES)) common_variables.tf files identical ($$hashes)"
 
-validate-all:
+validate:
 	@set -euo pipefail; \
 	for dir in $(ROOT_DIRS); do \
 		echo "==> Validating $$dir"; \
@@ -61,59 +53,66 @@ validate-all:
 		terraform -chdir="$$dir" validate; \
 	done
 
+validate-all: validate
+
 tflint:
 	@if command -v tflint >/dev/null 2>&1; then \
-		for dir in $(ROOT_DIRS); do \
-			echo "==> tflint $$dir"; \
-			tflint --chdir="$$dir"; \
-		done; \
+		for dir in $(ROOT_DIRS); do echo "==> tflint $$dir"; tflint --chdir="$$dir" --call-module-type=local; done; \
 	else \
 		echo "SKIP: tflint is not installed in this environment."; \
 	fi
 
-check: fmt-check check-common-vars validate-all tflint
+check: fmt-check check-common-vars validate tflint
 
+clean:
+	find . -type d -name .terraform -prune -exec rm -rf {} +
+
+# tfvars layout in state buckets: tfvars/common.tfvars + tfvars/<root-name>/terraform.tfvars
+# (root-name: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
 plan:
 	@set -euo pipefail; \
-	if [ -z "$(DIR)" ]; then \
-		echo "Usage: make plan DIR=<cloud>/<area> [OUT=plan.tfplan]"; \
-		exit 1; \
-	fi; \
-	cloud=$$(echo "$(DIR)" | cut -d'/' -f1); \
-	area=$$(echo "$(DIR)" | cut -d'/' -f2); \
+	case "$(DIR)" in \
+		bootstrap/aws) cloud=aws; key=bootstrap-aws ;; \
+		bootstrap/gcp) cloud=gcp; key=bootstrap-gcp ;; \
+		envs/aws-prod) cloud=aws; key=aws-prod ;; \
+		envs/gcp-prod) cloud=gcp; key=gcp-prod ;; \
+		*) echo "Usage: make plan DIR=<bootstrap/aws|bootstrap/gcp|envs/aws-prod|envs/gcp-prod> [OUT=plan.tfplan] [EXTRA=...]"; exit 1 ;; \
+	esac; \
 	if [ "$${SKIP_FETCH:-0}" != "1" ]; then \
 		if [ "$$cloud" = "aws" ]; then \
 			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
-			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/$$area/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
-		elif [ "$$cloud" = "gcp" ]; then \
-			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
-			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/$$area/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
+			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/$$key/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
 		else \
-			echo "ERROR: Unsupported cloud prefix '$$cloud' in DIR=$(DIR)"; \
-			exit 1; \
+			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
+			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/$$key/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
 		fi; \
 	fi; \
 	test -f "$(DIR)/common.tfvars" || (echo "ERROR: $(DIR)/common.tfvars missing"; exit 1); \
 	test -f "$(DIR)/terraform.tfvars" || (echo "ERROR: $(DIR)/terraform.tfvars missing"; exit 1); \
-	out_flag=""; \
-	if [ -n "$(OUT)" ]; then out_flag="-out=$(OUT)"; fi; \
-	terraform -chdir="$(DIR)" plan -lock=false -var-file=common.tfvars -var-file=terraform.tfvars $$out_flag
+	out_flag=""; if [ -n "$(OUT)" ]; then out_flag="-out=$(OUT)"; fi; \
+	terraform -chdir="$(DIR)" init -input=false >/dev/null; \
+	terraform -chdir="$(DIR)" plan -lock=false -var-file=common.tfvars -var-file=terraform.tfvars $(EXTRA) $$out_flag
 
-plan-downstream:
-	@set -euo pipefail; \
-	case "$(DIR)" in \
-		aws/vpc) deps="aws/vpn aws/edge aws/db aws/cache aws/traffic" ;; \
-		aws/edge) deps="aws/traffic" ;; \
-		aws/iam) deps="aws/pod-identity" ;; \
-		gcp/vpc) deps="gcp/vpn gcp/db gcp/traffic" ;; \
-		gcp/traffic) deps="aws/traffic" ;; \
-		*) deps="" ;; \
-	esac; \
-	if [ -z "$$deps" ]; then \
-		echo "No downstream roots registered for $(DIR)"; \
-		exit 0; \
-	fi; \
-	for d in $$deps; do \
-		echo "==> Downstream plan: $$d"; \
-		$(MAKE) plan DIR="$$d"; \
-	done
+plan-bootstrap-aws:
+	$(MAKE) plan DIR=bootstrap/aws
+
+plan-bootstrap-gcp:
+	$(MAKE) plan DIR=bootstrap/gcp
+
+plan-aws:
+	$(MAKE) plan DIR=envs/aws-prod EXTRA="$(CLUSTER_FLAG)"
+
+plan-gcp:
+	$(MAKE) plan DIR=envs/gcp-prod EXTRA="$(CLUSTER_FLAG)"
+
+plan-aws-phase1:
+	$(MAKE) plan-aws PHASE=1
+
+plan-aws-phase2:
+	$(MAKE) plan-aws PHASE=2
+
+plan-gcp-phase1:
+	$(MAKE) plan-gcp PHASE=1
+
+plan-gcp-phase2:
+	$(MAKE) plan-gcp PHASE=2

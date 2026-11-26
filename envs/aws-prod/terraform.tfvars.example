@@ -1,0 +1,16 @@
+# envs/aws-prod example (real values: s3://<state-bucket>/tfvars/aws-prod/terraform.tfvars). Never commit real tfvars.
+enable_cluster_resources = false # Phase 1 → true after manual EKS creation (Phase 2)
+
+vpc_cidr                 = "10.0.0.0/16"
+public_subnet_cidrs      = ["10.0.0.0/24", "10.0.1.0/24"]
+private_app_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
+private_db_subnet_cidrs  = ["10.0.20.0/24", "10.0.21.0/24"]
+amazon_side_asn          = 64512
+
+domain_name = "example.com"
+
+# Cross-cloud inputs from envs/gcp-prod outputs (vpn_havpn_if0_ip, ...)
+gcp_asn                 = 65515
+gcp_havpn_interface_ips = ["203.0.113.10"]
+tunnel_inside_cidrs     = ["169.254.10.0/30", "169.254.11.0/30"]
+gcp_psa_cidr            = "10.20.64.0/20"

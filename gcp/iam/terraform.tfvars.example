@@ -1,6 +1,0 @@
-# Example values only. Do not commit real GCP project IDs.
-gcp_project_id                    = "vetcore-dr-example-000000"
-gcp_region                        = "asia-northeast3"
-enable_workload_identity_bindings = true
-eso_k8s_subject                   = "external-secrets/external-secrets"
-grafana_k8s_subject               = "monitoring/grafana"

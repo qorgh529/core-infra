@@ -1,5 +1,0 @@
-# Example values only. Do not commit real terraform.tfvars files.
-aws_region            = "ap-northeast-2"
-image_retention_count = 20
-github_org            = "bespin-CORE"
-app_repo_name         = "app"

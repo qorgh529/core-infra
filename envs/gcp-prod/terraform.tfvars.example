@@ -1,0 +1,15 @@
+# envs/gcp-prod example (real values: gs://<state-bucket>/tfvars/gcp-prod/terraform.tfvars). Never commit real tfvars.
+enable_cluster_resources = false # Phase 1 → true after manual GKE creation + Ingress NEG (Phase 2)
+
+gcp_project_id    = "example-project"
+app_subnet_cidr   = "10.20.0.0/20"
+gke_pods_cidr     = "10.24.0.0/14"
+gke_services_cidr = "10.28.0.0/20"
+psa_cidr          = "10.20.64.0/20"
+gcp_asn           = 65515
+aws_asn           = 64512
+wif_pool_name     = "projects/000000000000/locations/global/workloadIdentityPools/vetcore-prod-wif-pool"
+
+# Stage 2 VPN (after envs/aws-prod outputs tunnel addresses; PSKs via TF_VAR_aws_tunnel_psks)
+enable_tunnels = false
+gke_neg_name   = ""

@@ -4,27 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       root:
-        description: "Target Terraform root (e.g., aws/vpc, gcp/db)"
+        description: "Target Terraform root (4 roots; envs/* require EKS/GKE up when tfvars enable_cluster_resources = true)"
         required: true
         type: choice
         options:
-          - aws/bootstrap
-          - aws/registry
-          - aws/vpc
-          - aws/vpn
-          - aws/edge
-          - aws/iam
-          - aws/pod-identity
-          - aws/db
-          - aws/cache
-          - aws/traffic
-          - gcp/bootstrap
-          - gcp/registry
-          - gcp/vpc
-          - gcp/vpn
-          - gcp/iam
-          - gcp/db
-          - gcp/traffic
+          - bootstrap/aws
+          - bootstrap/gcp
+          - envs/aws-prod
+          - envs/gcp-prod
       timing:
         description: "Execution timing (before teardown or after bring-up)"
         required: true
@@ -56,14 +43,14 @@ jobs:
           terraform_wrapper: false
 
       - name: Configure AWS Read-Only OIDC Credentials
-        if: startsWith(inputs.root, 'aws/')
+        if: inputs.root == 'bootstrap/aws' || inputs.root == 'envs/aws-prod'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_CI_PLAN_ROLE_ARN }}
           aws-region: ap-northeast-2
 
       - name: Authenticate GCP Read-Only WIF Credentials
-        if: startsWith(inputs.root, 'gcp/')
+        if: inputs.root == 'bootstrap/gcp' || inputs.root == 'envs/gcp-prod'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -77,8 +64,13 @@ jobs:
         run: |
           set -euo pipefail
           root="${{ inputs.root }}"
-          cloud="${root%%/*}"
-          area="${root##*/}"
+          case "$root" in
+            bootstrap/aws) cloud=aws; area=bootstrap-aws ;;
+            bootstrap/gcp) cloud=gcp; area=bootstrap-gcp ;;
+            envs/aws-prod) cloud=aws; area=aws-prod ;;
+            envs/gcp-prod) cloud=gcp; area=gcp-prod ;;
+            *) echo "Unsupported root: $root"; exit 1 ;;
+          esac
           if [ "$cloud" = "aws" ]; then
             aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
             aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
