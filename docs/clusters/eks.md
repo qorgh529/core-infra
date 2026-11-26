@@ -16,7 +16,14 @@
 - [ ] 컨트롤 플레인 로그: `api`, `audit`, `authenticator` 활성화
 - [ ] 관리형 노드 그룹(`system`): `vetcore-aws-prod-pri-app-ng-system` (상시 기동, 노드 역할 `vetcore-aws-prod-sec-app-role-eks-node`)
 - [ ] 관리형 애드온: `vpc-cni`, `kube-proxy`, `coredns` 버전 확인 (Container Insights 애드온은 설치하지 않음 — Grafana + VictoriaMetrics 사용)
-- [ ] 생성 완료 후 `aws/irsa` 적용 (OIDC 조회, `lbc`/`keda`/`karpenter`/`eso`/`monitoring` IRSA, Karpenter Access Entry `EC2_LINUX`)
+- [ ] 관리형 애드온 `eks-pod-identity-agent` 설치 (EKS Pod Identity 사용, OIDC 공급자 불필요)
+- [ ] 엔드포인트 액세스: 최초 생성 시 임시 `Public+Private`(퍼블릭 허용 CIDR을 작업자 IP로 제한), 부트스트랩 완료 후 `Private Only`로 전환
+- [ ] 생성 완료 후 `aws/pod-identity` 적용 (EKS Pod Identity 역할·연결 `lbc`/`karpenter`/`eso`/`db_backup`, Karpenter Access Entry `EC2_LINUX`)
+- [ ] 부트스트랩 완료 후 `Private Only` 전환: `aws eks update-cluster-config --name vetcore-aws-prod-pri-app-eks --resources-vpc-config endpointPublicAccess=false,endpointPrivateAccess=true`
+
+> **`Private Only` CloudShell 제약:** AWS CloudShell은 퍼블릭 네트워크에서 실행되므로 `Private Only` 엔드포인트에 `kubectl`/`eksctl`로 직접 접속할 수 없습니다. `aws eks` API 호출(describe/update)은 CloudShell에서 가능하지만, `kubectl` 작업은 Bastion/VPN/SSM Session Manager(관리 EC2) 경유로 수행합니다.
+>
+> **`drift.yml` 전제:** 클러스터가 `destroy`된 상태에서는 `aws/pod-identity`(EKS 클러스터 `data` 조회)·`gcp/traffic`(GKE NEG `data` 조회) plan이 실패하므로 드리프트 점검은 클러스터 기동 상태에서 실행합니다.
 
 ## 3. 검증 명령
 ```sh

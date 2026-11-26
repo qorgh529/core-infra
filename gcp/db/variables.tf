@@ -85,3 +85,32 @@ variable "dms_lag_threshold_seconds" {
   type        = number
   default     = 300
 }
+
+variable "dump_retention_days" {
+  description = "Days to keep live DR dump objects in the GCS dump bucket"
+  type        = number
+  default     = 14
+}
+
+variable "dump_noncurrent_retention_days" {
+  description = "Days to keep noncurrent (overwritten/deleted) dump object versions"
+  type        = number
+  default     = 7
+}
+
+variable "aws_account_id" {
+  description = "AWS account ID trusted by the backup WIF provider (empty disables WIF pool/provider)"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.aws_account_id == "" || can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be empty or a 12-digit AWS account ID."
+  }
+}
+
+variable "eks_backup_role_name" {
+  description = "AWS IAM role name used by the EKS mysqldump/restore pods (aws/pod-identity output db_backup)"
+  type        = string
+  default     = "vetcore-aws-prod-sec-app-iam-dbbackup"
+}

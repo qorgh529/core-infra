@@ -13,3 +13,7 @@ rds_source_port       = 3306
 dms_source_username       = "dms_repl"
 notification_channels     = []
 dms_lag_threshold_seconds = 300
+dump_retention_days            = 14
+dump_noncurrent_retention_days = 7
+aws_account_id                 = "000000000000"
+eks_backup_role_name           = "vetcore-aws-prod-sec-app-iam-dbbackup"

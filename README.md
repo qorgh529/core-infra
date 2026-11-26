@@ -41,9 +41,9 @@ infra/
 │   ├── vpn/                        # CGW, Site-to-Site VPN(2/4 터널), 라우트 전파, TunnelState 알람
 │   ├── edge/                       # Route 53 호스팅 영역(prevent_destroy), origin. ACM, ALB SG(use_vpc_origin_sg 1차/2차)
 │   ├── iam/                        # (클러스터 전) EKS 클러스터·노드 역할, Karpenter 노드 역할·SQS·EventBridge
-│   ├── irsa/                       # (클러스터 후) OIDC 조회, IRSA(lbc/keda/karpenter/eso/monitoring), Karpenter Access Entry
+│   ├── pod-identity/               # (클러스터 후) EKS Pod Identity 역할·연결(lbc/karpenter/eso/db_backup), Karpenter Access Entry
 │   ├── db/                         # RDS MySQL 8.4(binlog ROW·FULL), GCP PSA→RDS SG, 시크릿 항목, RDS 알람
-│   ├── cache/                      # ElastiCache Redis(세션·캐시), 서브넷·보안 그룹, 시크릿 항목
+│   ├── cache/                      # ElastiCache Valkey(Redis 호환)(세션·캐시), 서브넷·보안 그룹, 시크릿 항목
 │   └── traffic/                    # CloudFront, VPC origin, Route 53 페일오버·헬스체크, us-east-1 ACM·알람, SNS 토픽
 └── gcp/                            # GCP Pilot Light DR 독립 루트 7개 (asia-northeast3)
     ├── bootstrap/                  # state GCS(객체 버전 관리(tfstate 백업) · prevent_destroy 보호), 필수 API, WIF 풀·GitHub 공급자, 읽기 전용 plan SA
@@ -51,7 +51,7 @@ infra/
     ├── vpc/                        # VPC, GKE 서브넷(+보조 대역), PSA, Cloud NAT, 방화벽(IAP·LB 헬스체크), 관리 VM
     ├── vpn/                        # HA VPN, Cloud Router(BGP), 2단계 적용, 터널 상태 알람
     ├── iam/                        # GKE 노드 SA, eso·grafana(roles/monitoring.viewer) GSA, Workload Identity
-    ├── db/                         # Cloud SQL MySQL 8.4, DMS, 지연 알람, Secret Manager 항목
+    ├── db/                         # Cloud SQL MySQL 8.4, DMS, 지연 알람, Secret Manager 항목, DR 덤프 버킷(prevent_destroy)·EKS 백업 WIF
     └── traffic/                    # 외부 LB(default_service ignore_changes), 공지 버킷+CDN, Certificate Manager, Uptime Check, GKE NEG(data)
 ```
 
@@ -62,7 +62,7 @@ infra/
 
 1. **장애 반경 격리 (Blast Radius Isolation):** 트래픽(`traffic`)이나 캐시(`cache`) 설정 변경 중 실수가 발생해도 `vpc`·`db` 같은 핵심 기반 리소스나 다른 영역의 State에 영향을 주지 않습니다.
 2. **5인 병렬 협업 및 State Lock 충돌 방지:** 네트워크·DR, EKS, 앱·GKE, 데이터, CI/CD 담당자가 각자 소유한 루트에서 동시에 `plan`/`apply`를 수행해도 State 잠금(Lock)이 충돌하지 않으며, PR 리뷰와 책임 경계가 명확해집니다.
-3. **AWS 장애 시 GCP DR 독립 실행 및 수명주기 분리:** AWS 서울 리전이 장애가 나더라도 GCP 루트는 AWS 자격 증명이나 AWS State에 의존하지 않고 독립적으로 `plan`/`apply`할 수 있으며, `bootstrap`/`registry`/`vpc`처럼 거의 바뀌지 않는 계층과 `traffic`/`irsa`처럼 자주 바뀌는 계층의 수명주기를 분리할 수 있습니다.
+3. **AWS 장애 시 GCP DR 독립 실행 및 수명주기 분리:** AWS 서울 리전이 장애가 나더라도 GCP 루트는 AWS 자격 증명이나 AWS State에 의존하지 않고 독립적으로 `plan`/`apply`할 수 있으며, `bootstrap`/`registry`/`vpc`처럼 거의 바뀌지 않는 계층과 `traffic`/`pod-identity`처럼 자주 바뀌는 계층의 수명주기를 분리할 수 있습니다.
 
 | 클라우드 | 루트 | 담당 | 리뷰(부담당) | 주요 리소스 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -72,16 +72,16 @@ infra/
 | AWS | `aws/vpn` | 네트워크·DR | EKS | CGW, Site-to-Site VPN(2/4 터널), 라우트 전파, `TunnelState` 알람 |
 | AWS | `aws/edge` | 네트워크·DR | EKS | Route 53 호스팅 영역(`prevent_destroy`), `origin.` ACM, ALB SG(`use_vpc_origin_sg` 1차/2차 분기) |
 | AWS | `aws/iam` | EKS | CI/CD | (클러스터 전) EKS 클러스터/노드 역할, Karpenter 노드 역할·SQS·EventBridge |
-| AWS | `aws/irsa` | EKS | CI/CD | (클러스터 후) OIDC 조회, IRSA(`lbc`, `keda`, `karpenter`, `eso`, `monitoring`), Karpenter Access Entry |
+| AWS | `aws/pod-identity` | EKS | CI/CD | (클러스터 후) EKS Pod Identity 역할(`pods.eks.amazonaws.com` 신뢰) + `aws_eks_pod_identity_association`(`lbc`, `karpenter`, `eso`, `db_backup`), Karpenter Access Entry |
 | AWS | `aws/db` | 데이터 | 앱·GKE | RDS MySQL 8.4(`manage_master_user_password=true`, binlog ROW·FULL), GCP PSA→RDS SG, 시크릿 항목, RDS 알람 |
-| AWS | `aws/cache` | 데이터 | 앱·GKE | ElastiCache Redis(세션·캐시), 서브넷/보안 그룹, 시크릿 항목 |
+| AWS | `aws/cache` | 데이터 | 앱·GKE | ElastiCache Valkey(Redis 호환)(세션·캐시), 서브넷/보안 그룹, 시크릿 항목 |
 | AWS | `aws/traffic` | 네트워크·DR | EKS | CloudFront, VPC origin, Route 53 페일오버/헬스체크, `us-east-1` ACM·알람, SNS 토픽 |
 | GCP | `gcp/bootstrap` | CI/CD | 네트워크·DR | state GCS(객체 버전 관리(tfstate 백업) · `prevent_destroy` 보호), WIF 풀·GitHub 공급자, API 활성화 |
 | GCP | `gcp/registry` | CI/CD | 네트워크·DR | Artifact Registry, CI 푸시 SA |
 | GCP | `gcp/vpc` | 네트워크·DR | EKS | VPC, GKE 서브넷(+보조 대역), PSA, Cloud NAT, 방화벽(IAP·LB 헬스체크), 관리 VM |
 | GCP | `gcp/vpn` | 네트워크·DR | EKS | HA VPN, Cloud Router(BGP), 2단계 적용, 터널 상태 알람 |
 | GCP | `gcp/iam` | 앱·GKE | 데이터 | GKE 노드 SA, `eso`·`grafana`(`roles/monitoring.viewer`) GSA, Workload Identity |
-| GCP | `gcp/db` | 데이터 | 앱·GKE | Cloud SQL MySQL 8.4, DMS, DMS 지연 알람, Secret Manager 항목 |
+| GCP | `gcp/db` | 데이터 | 앱·GKE | Cloud SQL MySQL 8.4, DMS, DMS 지연 알람, Secret Manager 항목, DR 페일백 덤프 GCS 버킷(버전 관리·수명주기·`prevent_destroy`), AWS EKS `mysqldump`용 WIF 풀·AWS 공급자·백업 SA |
 | GCP | `gcp/traffic` | 네트워크·DR | EKS | 외부 LB(`default_service` `ignore_changes`), 공지 버킷, Certificate Manager, Cloud CDN, Uptime Check, GKE NEG(`data` 조회) |
 
 ### 각 루트 내부 공통 파일 (11개 통일)
@@ -110,11 +110,23 @@ infra/
 [2단계] gcp/vpn(1차) -> aws/vpn -> gcp/vpn(2차)
 [3단계] aws/registry, gcp/registry -> (CI 첫 이미지 푸시)
 [4단계] aws/iam, gcp/iam -> (수동: EKS + MNG, GKE + 노드풀 생성 및 docs/clusters/ 기록)
-[5단계] aws/irsa
+[5단계] aws/pod-identity
 [6단계] aws/db -> aws/cache -> gcp/db -> (수동: 시크릿 값 입력, DB 계정 생성)
         -> (GitOps Argo CD 동기화 -> DMS 복제 시작)
 [7단계] gcp/traffic -> aws/traffic -> aws/edge 재적용(use_vpc_origin_sg = true)
 ```
+
+## DR 페일백 백업 (`gcp/db`)
+
+- 별도 루트를 추가하지 않고 `gcp/db`에 통합하여 **17개 루트를 유지**합니다.
+- 흐름: **Cloud SQL 덤프 → GCS 덤프 버킷 → AWS RDS 복원** (AWS 복구 후 페일백).
+- AWS EKS `mysqldump` CronJob/복원 Job은 `aws/pod-identity`의 `db_backup` 역할 → `gcp/db` WIF(AWS 공급자) → 백업 SA(덤프 버킷 한정 `roles/storage.objectAdmin`) 경로로 접근하며 장기 JSON 키를 쓰지 않습니다.
+- 덤프 버킷은 `force_destroy = false` + `lifecycle { prevent_destroy = true }`로 `gcp/db` 내리기 시에도 백업이 삭제되지 않습니다(버전 관리, 기본 14일 보존·이전 버전 7일 정리).
+
+## EKS 접근 및 드리프트 점검 전제조건
+
+1. **`Private Only` EKS 환경에서의 CloudShell CLI 제약:** AWS CloudShell은 퍼블릭 네트워크에서 실행되므로 `Private Only` EKS API 엔드포인트에 직접 `kubectl`/`eksctl` 접속이 불가합니다. 운영 시에는 Bastion/VPN/SSM Session Manager(관리 EC2) 경유로 접근합니다. `aws eks describe-*`/`update-*` 같은 AWS API 호출은 CloudShell에서도 가능합니다. 초기 클러스터 생성 시에는 엔드포인트를 임시로 `Public+Private`(허용 CIDR 제한)로 두고 부트스트랩(애드온·`aws/pod-identity` 적용·Argo CD 설치) 완료 후 `Private Only`로 전환합니다(`docs/clusters/eks.md` 참고).
+2. **`drift.yml` 실행 전제조건:** 클러스터(EKS/GKE)가 `destroy`된 상태에서는 라이브 클러스터 리소스(EKS 클러스터 / GKE NEG)를 `data`로 조회하는 루트(`aws/pod-identity`, `gcp/traffic`)의 `terraform plan`이 실패합니다. 따라서 **`drift.yml`은 클러스터가 기동된 상태에서 실행해야 합니다.**
 
 ## 모니터링 역할 분담 (Grafana + VictoriaMetrics)
 
@@ -126,7 +138,7 @@ infra/
 
 - `CODEOWNERS`는 두지 않으며 PR 작성자가 부담당(파괴적 변경 시 추가 승인자 포함)을 직접 리뷰어로 지정합니다.
 - PR CI(`.github/workflows/plan.yml`)는 `-lock=false` + 읽기 전용 역할로 실행하며, `terraform show -json`에서 추출한 요약·리소스 주소/동작 목록만 출력합니다. plan Artifact 업로드 및 `pull_request_target`은 금지합니다.
-- 드리프트 점검(`.github/workflows/drift.yml`)은 `workflow_dispatch`로 인프라 내리기 직전/올린 직후 수동 실행하며 루트별 `concurrency`를 적용합니다.
+- 드리프트 점검(`.github/workflows/drift.yml`)은 `workflow_dispatch`로 인프라 내리기 직전/올린 직후 수동 실행하며 루트별 `concurrency`를 적용합니다. 단, `aws/pod-identity`·`gcp/traffic`은 클러스터 `data` 조회에 의존하므로 **클러스터 기동 상태에서만** 실행합니다.
 
 ## 로컬 검증 명령 (`terraform apply` 금지)
 

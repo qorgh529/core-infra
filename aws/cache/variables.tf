@@ -21,7 +21,7 @@ variable "eks_cluster_security_group_id" {
 }
 
 variable "redis_node_type" {
-  description = "ElastiCache Redis node type"
+  description = "ElastiCache Valkey(Redis 호환) node type"
   type        = string
   default     = "cache.t3.micro"
 }
@@ -33,7 +33,7 @@ variable "redis_num_cache_clusters" {
 }
 
 variable "redis_engine_version" {
-  description = "ElastiCache Redis engine version"
+  description = "ElastiCache Valkey(Redis 호환) engine version"
   type        = string
-  default     = "7.1"
+  default     = "8.0"
 }

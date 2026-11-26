@@ -2,4 +2,6 @@
 
 - **담당:** 데이터 / **리뷰(부담당):** 앱·GKE
 - **적용 단계:** 6단계(⑭)
-- **역할:** Cloud SQL MySQL 8.4(비어 있는 대기 인스턴스), DMS 연결 프로필·작업, 덤프 GCS 버킷, DMS 복제 지연 알람, Secret Manager 항목(`db-app`, `mail`, `monitoring-grafana` — 실제 값은 콘솔 입력)
+- **역할:** Cloud SQL MySQL 8.4(비어 있는 대기 인스턴스), DMS 연결 프로필·작업, DR 페일백 덤프 GCS 버킷(버전 관리·수명주기·`prevent_destroy`), AWS EKS `mysqldump` 백업용 WIF 풀·AWS 공급자·백업 SA(`roles/storage.objectAdmin`, 버킷 한정), DMS 복제 지연 알람, Secret Manager 항목(`db-app`, `mail`, `monitoring-grafana` — 실제 값은 콘솔 입력)
+- **DR 페일백:** Cloud SQL 덤프 → GCS 덤프 버킷 → AWS RDS 복원. AWS EKS의 `mysqldump` CronJob/복원 Job은 `aws/pod-identity`의 `db_backup` 역할 자격 증명으로 WIF를 통해 백업 SA를 가장합니다(JSON 키 미사용). `aws_account_id`가 비어 있으면 WIF 풀/공급자는 생성되지 않습니다.
+- **주의:** 덤프 버킷은 `prevent_destroy = true`이므로 이 루트를 `destroy`하려면 버킷을 state에서 제외(`terraform state rm`)하거나 의도적으로 해제해야 합니다.

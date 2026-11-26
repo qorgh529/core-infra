@@ -59,7 +59,7 @@ jobs:
           - aws/vpn
           - aws/edge
           - aws/iam
-          - aws/irsa
+          - aws/pod-identity
           - aws/db
           - aws/cache
           - aws/traffic

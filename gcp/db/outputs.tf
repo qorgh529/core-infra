@@ -27,3 +27,13 @@ output "monitoring_grafana_secret_id" {
   description = "Secret Manager ID for central Grafana admin/datasource credentials"
   value       = google_secret_manager_secret.monitoring_grafana.secret_id
 }
+
+output "dr_backup_service_account_email" {
+  description = "GCP service account impersonated by AWS EKS mysqldump/restore jobs via WIF"
+  value       = google_service_account.dr_backup.email
+}
+
+output "aws_backup_wif_provider_name" {
+  description = "Full WIF provider resource name for the AWS EKS backup credential config (null when WIF disabled)"
+  value       = local.enable_aws_backup_wif ? google_iam_workload_identity_pool_provider.aws_backup[0].name : null
+}

@@ -13,7 +13,9 @@ module "naming" {
 }
 
 locals {
-  dump_bucket_name = var.dump_bucket_suffix != "" ? "${module.naming.names.gcp_dump_bucket}-${var.dump_bucket_suffix}" : module.naming.names.gcp_dump_bucket
+  enable_aws_backup_wif   = var.aws_account_id != "" && var.eks_backup_role_name != ""
+  eks_backup_assumed_role = "arn:aws:sts::${var.aws_account_id}:assumed-role/${var.eks_backup_role_name}"
+  dump_bucket_name        = var.dump_bucket_suffix != "" ? "${module.naming.names.gcp_dump_bucket}-${var.dump_bucket_suffix}" : module.naming.names.gcp_dump_bucket
 }
 
 data "google_compute_network" "this" {
@@ -48,12 +50,88 @@ resource "google_sql_database_instance" "this" {
   }
 }
 
+# DR failback dump bucket: Cloud SQL dump -> GCS -> AWS RDS restore (EKS mysqldump CronJob / restore Job).
+# prevent_destroy keeps backups even when this root is destroyed to save cost.
 resource "google_storage_bucket" "dump" {
   name                        = local.dump_bucket_name
   location                    = var.gcp_region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
+  force_destroy               = false
   labels                      = module.naming.tier_tags["db"]
+
+  versioning {
+    enabled = true
+  }
+
+  lifecycle_rule {
+    condition {
+      age        = var.dump_retention_days
+      with_state = "LIVE"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = var.dump_noncurrent_retention_days
+      with_state                 = "ARCHIVED"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# ---------- DR Backup: AWS EKS -> GCS via Workload Identity Federation (no JSON keys) ----------
+resource "google_service_account" "dr_backup" {
+  account_id   = "${var.project}-dr-dbbackup"
+  display_name = "VetCore DR DB backup (AWS EKS mysqldump via WIF)"
+}
+
+resource "google_storage_bucket_iam_member" "dr_backup_object_admin" {
+  bucket = google_storage_bucket.dump.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.dr_backup.email}"
+}
+
+resource "google_iam_workload_identity_pool" "aws_backup" {
+  count = local.enable_aws_backup_wif ? 1 : 0
+
+  workload_identity_pool_id = "${var.project}-aws-eks-backup"
+  display_name              = "VetCore AWS EKS backup"
+  description               = "AWS EKS mysqldump/restore jobs federating into GCP for DR dump bucket access"
+}
+
+resource "google_iam_workload_identity_pool_provider" "aws_backup" {
+  count = local.enable_aws_backup_wif ? 1 : 0
+
+  workload_identity_pool_id          = google_iam_workload_identity_pool.aws_backup[0].workload_identity_pool_id
+  workload_identity_pool_provider_id = "aws-${var.aws_account_id}"
+  display_name                       = "AWS ${var.aws_account_id}"
+  attribute_mapping = {
+    "google.subject"     = "assertion.arn"
+    "attribute.aws_role" = "assertion.arn.contains('assumed-role') ? assertion.arn.extract('{account_arn}assumed-role/') + 'assumed-role/' + assertion.arn.extract('assumed-role/{role_name}/') : assertion.arn"
+  }
+  attribute_condition = "attribute.aws_role == '${local.eks_backup_assumed_role}'"
+
+  aws {
+    account_id = var.aws_account_id
+  }
+}
+
+resource "google_service_account_iam_member" "dr_backup_wif" {
+  count = local.enable_aws_backup_wif ? 1 : 0
+
+  service_account_id = google_service_account.dr_backup.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.aws_backup[0].name}/attribute.aws_role/${local.eks_backup_assumed_role}"
 }
 
 # Secret Manager shells for ESO (write credentials are populated only upon DR promotion per governance 2.2)

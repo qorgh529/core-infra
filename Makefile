@@ -11,7 +11,7 @@ ROOT_DIRS := \
 	aws/vpn \
 	aws/edge \
 	aws/iam \
-	aws/irsa \
+	aws/pod-identity \
 	aws/db \
 	aws/cache \
 	aws/traffic \
@@ -104,7 +104,7 @@ plan-downstream:
 	case "$(DIR)" in \
 		aws/vpc) deps="aws/vpn aws/edge aws/db aws/cache aws/traffic" ;; \
 		aws/edge) deps="aws/traffic" ;; \
-		aws/iam) deps="aws/irsa" ;; \
+		aws/iam) deps="aws/pod-identity" ;; \
 		gcp/vpc) deps="gcp/vpn gcp/db gcp/traffic" ;; \
 		gcp/traffic) deps="aws/traffic" ;; \
 		*) deps="" ;; \
