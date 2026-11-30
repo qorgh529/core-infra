@@ -58,8 +58,13 @@ fmt-check:
 
 # check-common-vars: 모든 common_variables.tf의 sha256이 하나로 같은지 검사
 # 하나라도 다르면 해시 목록 출력 후 실패(exit 1)
+# - 초기 스캐폴드(.gitkeep만 있는 레포)에서는 파일 목록이 비어 sha256sum이 stdin을 기다리며
+#   멈추므로, 목록이 비면 SKIP 후 exit 0 (파일이 생기면 자동으로 전체 검사로 전환)
 check-common-vars:
 	@set -euo pipefail; \
+	if [ -z "$(strip $(COMMON_VAR_FILES))" ]; then \
+		echo "SKIP: common_variables.tf 파일이 아직 없습니다 (초기 스캐폴드 상태)."; exit 0; \
+	fi; \
 	hashes=$$(sha256sum $(COMMON_VAR_FILES) | awk '{print $$1}' | sort -u); \
 	if [ "$$(echo "$$hashes" | wc -l)" -ne 1 ]; then \
 		echo "ERROR: common_variables.tf differs!"; sha256sum $(COMMON_VAR_FILES); exit 1; \
@@ -68,9 +73,13 @@ check-common-vars:
 
 # validate: 4개 루트마다 init -backend=false(원격 state 미접속) 후 terraform validate
 # 자격증명 없이 로컬에서 문법·참조 검증 가능
+# - .tf 파일이 아직 없는 루트(초기 스캐폴드)는 SKIP: 빈 디렉터리 init/validate 실패로 CI가 막히는 것 방지
 validate:
 	@set -euo pipefail; \
 	for dir in $(ROOT_DIRS); do \
+		if ! ls "$$dir"/*.tf >/dev/null 2>&1; then \
+			echo "SKIP: $$dir 에 .tf 파일이 아직 없습니다."; continue; \
+		fi; \
 		echo "==> Validating $$dir"; \
 		terraform -chdir="$$dir" init -backend=false -input=false >/dev/null; \
 		terraform -chdir="$$dir" validate; \
@@ -82,7 +91,9 @@ validate-all: validate
 # tflint: 설치돼 있으면 각 루트에 tflint 실행(로컬 모듈 포함), 없으면 SKIP
 tflint:
 	@if command -v tflint >/dev/null 2>&1; then \
-		for dir in $(ROOT_DIRS); do echo "==> tflint $$dir"; tflint --chdir="$$dir" --call-module-type=local; done; \
+		for dir in $(ROOT_DIRS); do \
+			if ! ls "$$dir"/*.tf >/dev/null 2>&1; then echo "SKIP: $$dir 에 .tf 파일이 아직 없습니다."; continue; fi; \
+			echo "==> tflint $$dir"; tflint --chdir="$$dir" --call-module-type=local; done; \
 	else \
 		echo "SKIP: tflint is not installed in this environment."; \
 	fi
