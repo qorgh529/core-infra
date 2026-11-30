@@ -72,21 +72,21 @@ jobs:
             *) echo "Unsupported root: $root"; exit 1 ;;
           esac
           if [ "$cloud" = "aws" ]; then
-            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/aws-common.tfvars" "${root}/aws-common.tfvars" --quiet
             aws s3 cp "s3://${AWS_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
           else
-            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/common.tfvars" "${root}/common.tfvars" --quiet
+            gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/gcp-common.tfvars" "${root}/gcp-common.tfvars" --quiet
             gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
           fi
 
           terraform -chdir="${root}" init -input=false >/dev/null
           set +e
           terraform -chdir="${root}" plan -lock=false -detailed-exitcode -input=false -no-color \
-            -var-file=common.tfvars -var-file=terraform.tfvars >/dev/null 2>&1
+            -var-file=../../tfvars/common.tfvars -var-file="${cloud}-common.tfvars" -var-file=terraform.tfvars >/dev/null 2>&1
           rc=$?
           set -e
 
-          rm -f "${root}/common.tfvars" "${root}/terraform.tfvars"
+          rm -f "${root}/${cloud}-common.tfvars" "${root}/terraform.tfvars"
           echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
           echo "Drift check exit code for ${root} (${{ inputs.timing }}): ${rc}"
 

@@ -1,4 +1,4 @@
-# Common variables example (actual values live in state bucket tfvars/common.tfvars)
+# Common variables example (committed copy: tfvars/common.tfvars — public tags only)
 # Do NOT commit real terraform.tfvars files or secrets.
 
 project       = "vetcore"

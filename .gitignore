@@ -22,6 +22,8 @@ override.tf.json
 
 # Allow example variable files and lockfiles
 !*.tfvars.example
+# Tier 1 public common values (non-sensitive tags only)
+!tfvars/common.tfvars
 !.terraform.lock.hcl
 
 # OS / editor artifacts
