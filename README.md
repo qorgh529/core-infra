@@ -1,4 +1,6 @@
-# VetCore Infrastructure (`core-infra`)
+# Terraform (/infra) v0.4
+
+> VetCore Infrastructure (`core-infra`). v0.4 변경: EKS/GKE 클러스터 최초 생성을 Terraform으로 이관(11/28 결정, 류강사님 피드백), 모니터링 v4 확정안, Terraform 운영 프로세스 추가.
 
 VetCore 최종 프로젝트의 Terraform 저장소입니다. 기존 **17개 독립 루트**를 **4개 루트 + Child Module** 구조로 재편했습니다. 리소스·보안 설정·출력값은 그대로 옮겼고, 루트 사이를 `tfvars`로 넘기던 동일 클라우드 값은 `envs/*-prod/main.tf` 안에서 `module.<name>.<output>`으로 직접 연결합니다.
 
@@ -7,9 +9,22 @@ VetCore 최종 프로젝트의 Terraform 저장소입니다. 기존 **17개 독�
 ## 관리 범위 판단 기준
 
 1. **긴급 장애 대응:** 즉시 수동 변경/원복 → 유지하기로 하면 24시간 내 역반영 PR
-2. **클러스터 수명주기(EKS·GKE 생성/업그레이드):** 수동 관리 (최초 콘솔 + 체크리스트, 이후 CloudShell CLI + 전후 `describe` 기록 → `docs/clusters/`)
-3. **클러스터 내부 워크로드:** Argo CD · Helm (`gitops` 레포)
+2. **클러스터 최초 생성 (EKS + `ng-system` MNG, GKE + `system` 노드풀):** **Terraform** (`modules/aws/eks`, `modules/gcp/gke`) — 류강사님 피드백 반영 (11/28 금 결정)
+3. **클러스터 내부 상세 설정 및 워크로드:** **`gitops` 레포 + Argo CD** (Karpenter `NodePool`/`EC2NodeClass`/Disruption Budget, `PDB`, KEDA 웹 요청 수 / WAS CPU, ALB 드레이닝, ESO `ExternalSecret`, 앱 Deployment, Prometheus/Grafana)
 4. **DR 전환·재구축·리뷰·감사가 필요한 클라우드 리소스:** Terraform (이 레포, 4개 루트)
+
+### Terraform (`infra`) vs GitOps (`gitops`) 책임 경계
+
+| 대상 | Terraform (`infra`) | GitOps (`gitops` + Argo CD) |
+| :--- | :--- | :--- |
+| 클러스터 본체 | EKS 클러스터·애드온, GKE 클러스터 | — |
+| 고정 시스템 노드 | `ng-system` MNG, GKE `system` 노드풀 | — |
+| 동적 노드 | Karpenter 노드 역할·SQS·EventBridge (`modules/aws/iam`) | Karpenter `NodePool`·`EC2NodeClass`·Disruption Budget |
+| 권한 | Pod Identity 역할·연결, GKE Workload Identity GSA | ServiceAccount |
+| 시크릿 | Secrets Manager / Secret Manager 항목(값 제외) | ESO `ExternalSecret` |
+| 트래픽 | Route 53, CloudFront, GCP 외부 LB, NEG `data` 조회 | Ingress(ALB 생성·드레이닝 설정), GKE Ingress(NEG 생성) |
+| 스케일링·가용성 | — | KEDA(웹 요청 수 / WAS CPU), `PDB` |
+| 워크로드·관측 | — | 앱 Deployment, Prometheus/Grafana(VictoriaMetrics·vmalert) |
 
 - 컨트롤러가 만드는 리소스(LBC의 ALB, GKE의 NEG)는 Terraform이 생성·수정하지 않고 `data` source로 조회만 합니다.
 - 시크릿은 **항목(메타데이터)만** Terraform으로 만들고, 값은 콘솔에서 수동 입력하며 클러스터 동기화는 ESO가 담당합니다.
@@ -26,14 +41,14 @@ infra/
 ├── .terraform-version               # 팀 공통 Terraform 버전 고정
 ├── .tflint.hcl
 ├── Makefile                         # check, validate, plan-aws/plan-gcp (PHASE=1|2), plan-bootstrap-*
-├── docs/clusters/{eks.md,gke.md}    # 수동 클러스터 생성 체크리스트 및 CLI 변경 기록
+├── docs/clusters/{eks.md,gke.md}    # 클러스터 사양·접근 체크리스트 및 CLI 변경 기록 (v0.4부터 생성은 Terraform)
 ├── tfvars/common.tfvars.example     # 공통 변수 예시 (실제 값은 state 버킷 tfvars/common.tfvars)
 ├── bootstrap/
 │   ├── aws/                         # [Root 1] state S3(버전 관리·use_lockfile·prevent_destroy·force_destroy=false), KMS(prevent_destroy), GitHub OIDC, CI plan 역할
 │   └── gcp/                         # [Root 2] state GCS(버전 관리·prevent_destroy·force_destroy=false), 필수 API, WIF 풀·GitHub 공급자, CI plan SA
 ├── envs/
-│   ├── aws-prod/                    # [Root 3] modules/aws/* 9개 호출, backend s3 key = envs/aws-prod/terraform.tfstate
-│   └── gcp-prod/                    # [Root 4] modules/gcp/* 6개 호출, backend gcs prefix = envs/gcp-prod
+│   ├── aws-prod/                    # [Root 3] modules/aws/* 10개 호출, backend s3 key = envs/aws-prod/terraform.tfstate
+│   └── gcp-prod/                    # [Root 4] modules/gcp/* 7개 호출, backend gcs prefix = envs/gcp-prod
 └── modules/
     ├── naming/                      # 네이밍·단축형·공통 태그(AWS)/라벨(GCP)
     ├── aws/
@@ -42,6 +57,7 @@ infra/
     │   ├── vpn/                     # CGW, Site-to-Site VPN(2/4 터널), 라우트 전파, TunnelState 알람
     │   ├── edge/                    # Route 53 호스팅 영역(prevent_destroy), origin. ACM, ALB SG(use_vpc_origin_sg)
     │   ├── iam/                     # EKS 클러스터·노드 역할, Karpenter 노드 역할·SQS·EventBridge
+    │   ├── eks/                     # EKS 클러스터, ng-system MNG(m6i.large, AL2023, 2a/2c, node-role=system taint), 애드온 — 현하님 담당  [예약]
     │   ├── pod-identity/            # EKS Pod Identity 역할·연결(lbc/karpenter/eso/db_backup), Karpenter Access Entry  ← Phase 2
     │   ├── db/                      # RDS MySQL 8.4(manage_master_user_password=true, binlog ROW·FULL), Secrets Manager 항목, RDS 알람
     │   ├── cache/                   # ElastiCache Valkey(Redis 호환), engine valkey 8.0, 서브넷·SG, 시크릿 항목
@@ -51,6 +67,7 @@ infra/
         ├── vpc/                     # VPC, GKE 서브넷(+보조 대역), PSA, Cloud NAT, 방화벽, 관리 VM
         ├── vpn/                     # HA VPN, Cloud Router(BGP), 2단계 터널, 터널 상태 알람
         ├── iam/                     # GKE 노드 SA, eso·grafana GSA, Workload Identity
+        ├── gke/                     # GKE 클러스터, system 노드풀(평시 앱 Pod 0, DR용)  [예약]
         ├── db/                      # Cloud SQL MySQL 8.4, DMS, 지연 알람, Secret Manager 항목, DR 덤프 버킷(prevent_destroy)·AWS WIF·dr-dbbackup GSA
         └── traffic/                 # 외부 LB(default_service ignore_changes), notice/ 정적 페이지 버킷+CDN, Cert Manager, Uptime, GKE NEG(data) ← Phase 2
 ```
@@ -60,7 +77,9 @@ infra/
 | 구분 | 위치 | 보유 파일 | 직접 `init/plan/apply` |
 | :--- | :--- | :--- | :---: |
 | 루트(4) | `bootstrap/aws`, `bootstrap/gcp`, `envs/aws-prod`, `envs/gcp-prod` | `backend.tf`, `providers.tf`, `versions.tf`, `.terraform.lock.hcl`, `common_variables.tf`, `variables.tf`, `main.tf`, `outputs.tf`, `terraform.tfvars.example` | O |
-| Child Module(16) | `modules/naming`, `modules/aws/*`(9), `modules/gcp/*`(6) | `versions.tf`(`required_providers`만, `provider {}` 블록 없음), `common_variables.tf`, `variables.tf`, `locals.tf`, `main.tf`, `outputs.tf`, `README.md` | X |
+| Child Module(18) | `modules/naming`, `modules/aws/*`(10), `modules/gcp/*`(7) | `versions.tf`(`required_providers`만, `provider {}` 블록 없음), `common_variables.tf`, `variables.tf`, `locals.tf`, `main.tf`, `outputs.tf`, `README.md` | X |
+
+> **[예약] `modules/aws/eks/`, `modules/gcp/gke/`:** 클러스터 Terraform 구현을 위해 디렉토리와 `README.md`만 만들어 둔 상태입니다. `.tf` 파일과 `envs/*-prod`의 `module "eks"`/`module "gke"` 호출은 아직 없으므로 현재 실제 호출 수는 AWS 9개·GCP 6개입니다. 구현 PR에서 다른 모듈과 동일한 `common_variables.tf`를 함께 추가해야 `make check-common-vars`가 통과합니다.
 
 - `modules/aws/traffic`은 `us-east-1` 리소스를 위해 `configuration_aliases = [aws.us_east_1]`을 선언하고, `envs/aws-prod`가 `providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }`로 넘깁니다.
 - `common_variables.tf`는 루트·모듈 전체에서 바이트 단위로 동일해야 합니다 (`make check-common-vars`).
@@ -75,8 +94,10 @@ infra/
 | `aws/db` | `vpc_id`, `private_db_subnet_ids`, `sns_topic_arn` | `module.vpc.*`, `module.traffic.sns_alert_topic_arn` |
 | `aws/cache` | `vpc_id`, `private_app_subnet_ids` | `module.vpc.*` |
 | `aws/traffic` | `route53_zone_id` (기존 `data "aws_route53_zone"` 이름 조회 대체) | `module.edge.route53_zone_id` |
-| `aws/pod-identity` | `karpenter_node_role_arn`, `karpenter_interruption_queue_arn` (기존 이름 기반 `data` 조회 대체) | `module.iam.*` |
+| `aws/eks` [예약] | `vpc_id`, `private_app_subnet_ids`, `cluster_role_arn`, `node_role_arn` | `module.vpc.*`, `module.iam.*` |
+| `aws/pod-identity` | `cluster_name` [eks 구현 후], `karpenter_node_role_arn`, `karpenter_interruption_queue_arn` (기존 이름 기반 `data` 조회 대체) | `module.eks.cluster_name`, `module.iam.*` |
 | `gcp/vpn` | `vpc_name`, `notification_channels` | `module.vpc.vpc_name`, `module.traffic.notification_channel_ids` |
+| `gcp/gke` [예약] | `vpc_name`, GKE 서브넷·보조 대역, `node_service_account` | `module.vpc.*`, `module.iam.*` |
 | `gcp/db` | `vpc_name`, `psa_range_name`, `notification_channels` | `module.vpc.*`, `module.traffic.notification_channel_ids` |
 
 AWS↔GCP 사이 값(VPN 공인 IP·PSK, GCP LB IP, Cert DNS 인증 레코드, PSA CIDR, AWS 계정 ID 등)은 클라우드 간 State 결합을 피하려고 **계속 `tfvars`/`TF_VAR_`로 전달**합니다.
@@ -92,7 +113,7 @@ AWS↔GCP 사이 값(VPN 공인 IP·PSK, GCP LB IP, Cert DNS 인증 레코드, P
 
 ## 2-Phase 적용 순서 (`enable_cluster_resources`)
 
-EKS·GKE는 Terraform 밖에서 수동으로 만듭니다. 클러스터가 없을 때 클러스터를 조회하는 리소스가 `plan`을 깨지 않도록 `envs/aws-prod`, `envs/gcp-prod`에 `enable_cluster_resources`(기본값 `false`) 토글을 둡니다.
+v0.4부터 EKS·GKE는 Terraform(`modules/aws/eks`, `modules/gcp/gke`)으로 생성합니다. `enable_cluster_resources`(기본값 `false`) 토글은 계속 유지하며, **클러스터 생성 이후 또는 GitOps가 만든 리소스에 의존하는 단계**(Pod Identity 연결, Argo CD가 GKE Ingress로 만든 NEG의 `data` 조회)를 게이트하고, 클러스터가 없을 때 단계적 적용이 `plan`을 깨지 않게 합니다.
 
 | 루트 | `false` (Phase 1) | `true` (Phase 2) |
 | :--- | :--- | :--- |
@@ -107,8 +128,9 @@ EKS·GKE는 Terraform 밖에서 수동으로 만듭니다. 클러스터가 없�
       -> 수동: Route 53 NS 위임, origin. ACM 검증 / CI 첫 이미지 푸시 / 시크릿 값 입력·DB 계정 생성
       -> 출력 vpn_tunnel_addresses, vpn_tunnel_psks(sensitive, TF_VAR 로만 전달) 를 gcp-prod 로 전달
 [3] envs/gcp-prod  재적용 (enable_tunnels=true: VPN 터널·BGP 연결)
-[4] 수동: EKS + MNG, GKE + 노드풀 생성 (docs/clusters/eks.md, gke.md 기록)
-[5] envs/aws-prod  Phase 2 (enable_cluster_resources=true)  -> EKS Pod Identity 연결
+[4] Terraform: envs/aws-prod module.eks (EKS + ng-system MNG + 애드온), envs/gcp-prod module.gke (GKE + system 노드풀)
+      -> Argo CD 설치·부트스트랩 (gitops 레포)  ※ modules/aws/eks, modules/gcp/gke 구현 전까지는 docs/clusters/ 절차로 대체
+[5] envs/aws-prod  Phase 2 (enable_cluster_resources=true)  -> EKS Pod Identity 연결 (module.eks.cluster_name)
 [6] GitOps(Argo CD) 동기화 -> GKE Ingress 가 NEG 생성 -> gke_neg_name 기입
 [7] envs/gcp-prod  Phase 2 (enable_cluster_resources=true)  -> GKE NEG 백엔드 연결, DMS(enable_dms=true) 시작
 [8] envs/aws-prod  재적용 (enable_cloudfront / enable_failover_dns / use_vpc_origin_sg=true 등 트래픽 단계)
@@ -119,7 +141,7 @@ EKS·GKE는 Terraform 밖에서 수동으로 만듭니다. 클러스터가 없�
 
 ## 팀 피드백 반영 사항 (유지)
 
-- **EKS Pod Identity:** IRSA/OIDC 공급자 대신 `eks-pod-identity-agent` 애드온 + `pods.eks.amazonaws.com` 신뢰 정책 사용. 역할은 `lbc`, `karpenter`, `eso`, `db_backup` 4개이며 `monitoring`/`keda` 역할은 두지 않습니다(Prometheus Agent는 VPN으로 remote_write, KEDA는 CPU/Cron 스케일러만 사용).
+- **EKS Pod Identity:** IRSA/OIDC 공급자 대신 `eks-pod-identity-agent` 애드온 + `pods.eks.amazonaws.com` 신뢰 정책 사용. 역할은 `lbc`, `karpenter`, `eso`, `db_backup` 4개이며 `monitoring`/`keda` 역할은 두지 않습니다(v4 모니터링은 AWS 내부 VictoriaMetrics로 수집해 VPN `remote_write`가 없음, KEDA는 웹 요청 수 / WAS CPU 스케일러).
 - **DR 페일백 백업 (`modules/gcp/db`):** Cloud SQL 덤프 → GCS 덤프 버킷 → AWS RDS 복원. EKS `mysqldump` Job은 `db_backup` Pod Identity 역할 → `modules/gcp/db`의 WIF(AWS 공급자) → `dr-dbbackup` GSA(덤프 버킷 한정 `roles/storage.objectAdmin`) 경로로 접근하고 장기 JSON 키를 쓰지 않습니다. 덤프 버킷은 버전 관리 + 수명주기(기본 14일 보존·이전 버전 7일) + `force_destroy = false` + `prevent_destroy = true`라 `envs/gcp-prod`를 내려도 백업이 남습니다.
 - **ElastiCache Valkey(Redis 호환):** `modules/aws/cache`는 엔진 `valkey` 8.0을 사용합니다.
 - **RDS 마스터 비밀번호:** `manage_master_user_password = true`(Secrets Manager 관리), 앱 시크릿은 항목(shell)만 생성.
@@ -130,11 +152,25 @@ EKS·GKE는 Terraform 밖에서 수동으로 만듭니다. 클러스터가 없�
 1. **`Private Only` EKS 환경에서의 CloudShell CLI 제약:** AWS CloudShell은 퍼블릭 네트워크에서 실행되므로 `Private Only` EKS API 엔드포인트에 `kubectl`/`eksctl`로 직접 접속할 수 없습니다. `aws eks describe-*`/`update-*` 같은 AWS API 호출은 CloudShell에서 가능하고, `kubectl` 작업은 Bastion/VPN/SSM Session Manager(관리 EC2) 경유로 수행합니다. 최초 생성 시에는 엔드포인트를 임시로 `Public+Private`(허용 CIDR 제한)로 두고, 애드온·Phase 2 적용·Argo CD 설치 후 `Private Only`로 전환합니다(`docs/clusters/eks.md`).
 2. **`drift.yml` 실행 전제조건 (클러스터 기동 상태):** state 버킷 tfvars가 `enable_cluster_resources = true`인 상태에서 클러스터(EKS/GKE)가 `destroy`되어 있으면 `envs/aws-prod`(`data "aws_eks_cluster"`)·`envs/gcp-prod`(GKE NEG `data`)의 plan이 실패합니다. 따라서 **`drift.yml`은 클러스터가 기동된 상태에서 실행**하거나, 클러스터를 내린 뒤에는 tfvars를 Phase 1(`false`)로 되돌린 후 실행합니다.
 
-## 모니터링 역할 분담 (Grafana + VictoriaMetrics)
+## 모니터링 역할 분담 (v4 확정안)
 
-- **중앙 관측(GCP GKE `system` 노드):** VictoriaMetrics + Grafana를 GCP에 두어 AWS 서울 리전 장애 시에도 모니터링이 생존합니다.
-- **클러스터 수집:** EKS·GKE의 Prometheus Agent + `mysqld_exporter`가 DR VPN 사설망으로 `remote_write`합니다.
-- **클라우드 네이티브 알람:** Route 53 헬스체크(`us-east-1`), ALB 5xx, RDS, AWS/GCP VPN, DMS 지연, GCP DR Uptime Check는 CloudWatch(SNS)·Cloud Monitoring에서 독립 동작합니다.
+v3(GCP GKE `system` 노드 중앙 관측 + VPN `remote_write`)를 대체합니다.
+
+| 영역 | 구성 | 알림 경로 |
+| :--- | :--- | :--- |
+| AWS Primary (`ap-northeast-2`) | AWS 내부 `VictoriaMetrics + vmalert + Grafana` (VPN `remote_write` 제거 → 클라우드 간 Egress `$0`) + CloudWatch(ALB 5xx, RDS, VPN TunnelState) | CloudWatch → SNS → Slack, vmalert → Slack |
+| AWS Global (`us-east-1`) | CloudFront 경보, Route 53 헬스체크 (`modules/aws/traffic`, `aws.us_east_1`) | `us-east-1` SNS → Slack (서울 리전 장애와 독립 감지) |
+| GCP Pilot Light DR (`asia-northeast3`) | 평시 앱 Pod 0 → **GCP Cloud Monitoring 단독**: DMS 상태·Cloud SQL 복제 지연(RPO) 알람, 외부 Uptime Check, DR 전환 시 GKE·Cloud SQL·LB 관측 | Cloud Monitoring → Slack |
+
+- VictoriaMetrics·vmalert·Grafana 배포는 `gitops` 레포 소관이고, Terraform은 SNS·CloudWatch 알람·Cloud Monitoring 알람/Uptime Check·알림 채널만 관리합니다.
+
+## Terraform 운영 프로세스 (멘토 피드백 반영)
+
+1. **실행 위치:** 로컬 PC에서 여러 명이 동시에 `apply`하면 State 잠금 경합·버전 차이가 생기므로, `apply`는 **지정된 관리 EC2(SSM Session Manager 접속) 또는 팀이 승인한 단일 실행 경로**에서만 수행합니다. CI는 `plan`만 합니다.
+2. **PR 리뷰·승인:** 모든 변경은 PR + `plan.yml` 결과 확인 후 머지합니다. PR 템플릿에 대상 루트·Phase를 적고, `destroy`/`replace`가 있으면 부담당 외 추가 승인자를 지정합니다.
+3. **실행 이력 추적:** `apply` 전 `plan` 요약과 실행자·시각·커밋 SHA·대상 루트를 PR 코멘트로 남겨 PR ↔ apply를 1:1로 연결합니다.
+4. **드리프트 점검:** 인프라를 내리기 직전/올린 직후 `drift.yml`을 수동 실행하고, 차이가 있으면 원인 파악 후 역반영 PR 또는 원복합니다.
+5. **감사:** CloudTrail(AWS)·Cloud Audit Logs(GCP)로 실제 API 호출 주체를 확인해 PR 이력과 대조합니다. [미검증] 관리 EC2 지정 및 CloudTrail 대조 절차는 아직 운영해 보지 않았습니다.
 
 ## tfvars 보관 위치
 
@@ -159,7 +195,7 @@ EKS·GKE는 Terraform 밖에서 수동으로 만듭니다. 클러스터가 없�
 ## 로컬 검증 명령 (`terraform apply` 금지)
 
 ```sh
-make check                 # fmt-check, common_variables 해시 일치, 4루트 validate, tflint
+make check                 # fmt-check, common_variables 해시 일치, 4루트 validate, tflint (v0.4 재확인: exit 0)
 make plan-aws PHASE=1      # envs/aws-prod 읽기 전용 plan (enable_cluster_resources=false)
 make plan-gcp PHASE=2      # envs/gcp-prod 읽기 전용 plan (enable_cluster_resources=true)
 make clean                 # .terraform/ 정리
