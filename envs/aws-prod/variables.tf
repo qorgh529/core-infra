@@ -347,3 +347,9 @@ variable "alb_5xx_threshold" {
   type        = number
   default     = 5
 }
+
+variable "enable_vpn" {
+  type        = bool
+  default     = true
+  description = "Whether to provision Site-to-Site VPN resources (set false for AWS-only testing)."
+}

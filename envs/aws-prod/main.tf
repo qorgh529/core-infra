@@ -54,6 +54,7 @@ module "vpc" {
 
 module "vpn" {
   source = "../../modules/aws/vpn"
+  count  = var.enable_vpn ? 1 : 0
 
   project       = var.project
   env           = var.env

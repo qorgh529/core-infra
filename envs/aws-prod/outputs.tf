@@ -50,17 +50,17 @@ output "vpc_dns_firewall_rule_group_id" {
 
 output "vpn_vpn_connection_ids" {
   description = "AWS Site-to-Site VPN connection IDs"
-  value       = module.vpn.vpn_connection_ids
+  value       = var.enable_vpn ? module.vpn[0].vpn_connection_ids : []
 }
 
 output "vpn_tunnel_addresses" {
   description = "Ordered list of AWS VPN tunnel outside IP addresses for GCP stage 2"
-  value       = module.vpn.tunnel_addresses
+  value       = var.enable_vpn ? module.vpn[0].tunnel_addresses : []
 }
 
 output "vpn_tunnel_psks" {
   description = "Ordered list of VPN tunnel pre-shared keys for GCP stage 2 (pass via TF_VAR, never commit)"
-  value       = module.vpn.tunnel_psks
+  value       = var.enable_vpn ? module.vpn[0].tunnel_psks : []
   sensitive   = true
 }
 
