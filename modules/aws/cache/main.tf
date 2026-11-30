@@ -4,7 +4,7 @@ data "aws_vpc" "this" {
 
 resource "aws_elasticache_subnet_group" "this" {
   name        = module.naming.names.redis_sng
-  description = "Private subnets for VetCore ElastiCache Valkey(Redis 호환)"
+  description = "Private subnets for VetCore ElastiCache Valkey (Redis-compatible)"
   subnet_ids  = var.private_app_subnet_ids
 
   tags = merge(module.naming.tier_tags["app"], {
@@ -54,7 +54,7 @@ resource "aws_elasticache_replication_group" "this" {
 # Secret metadata entry only (actual endpoint/token populated in console; synced via ESO)
 resource "aws_secretsmanager_secret" "redis" {
   name        = module.naming.names.aws_secret_redis
-  description = "ElastiCache Valkey(Redis 호환) connection metadata for VetCore WAS (value entered in console)"
+  description = "ElastiCache Valkey (Redis-compatible) connection metadata for VetCore WAS (value entered in console)"
 
   tags = merge(module.naming.tier_tags["app"], {
     Name = module.naming.names.aws_secret_redis
