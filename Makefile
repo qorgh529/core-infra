@@ -127,7 +127,8 @@ plan:
 	test -f "$(DIR)/$$cloud-common.tfvars" || (echo "ERROR: $(DIR)/$$cloud-common.tfvars missing"; exit 1); \
 	test -f "$(DIR)/terraform.tfvars" || (echo "ERROR: $(DIR)/terraform.tfvars missing"; exit 1); \
 	out_flag=""; if [ -n "$(OUT)" ]; then out_flag="-out=$(OUT)"; fi; \
-	terraform -chdir="$(DIR)" init -input=false >/dev/null; \
+	if [ "$$cloud" = "aws" ]; then bucket="$(AWS_STATE_BUCKET)"; else bucket="$(GCP_STATE_BUCKET)"; fi; \
+	terraform -chdir="$(DIR)" init -input=false -backend-config="bucket=$$bucket" >/dev/null; \
 	terraform -chdir="$(DIR)" plan -lock=false -var-file=../../tfvars/common.tfvars -var-file=$$cloud-common.tfvars -var-file=terraform.tfvars $(EXTRA) $$out_flag
 
 # plan-bootstrap-aws: bootstrap/aws 루트 plan

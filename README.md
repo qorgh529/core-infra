@@ -130,7 +130,7 @@ v0.4부터 EKS·GKE와 플랫폼 애드온은 Terraform(modules/aws/eks·platfor
 
 
 ```
-[0] bootstrap/aws -> bootstrap/gcp          (최초 로컬 state로 apply 후 backend 주석 해제, init -migrate-state)
+[0] bootstrap/aws -> bootstrap/gcp          (최초 backend 임시 주석 처리 후 로컬 apply → 원복, init -migrate-state -backend-config="bucket=<state bucket>")
 [1] envs/gcp-prod  Phase 1 (enable_cluster_resources=false, enable_tunnels=false, enable_dms=false)
       -> 출력 vpn_havpn_if0_ip(/if1) 를 aws-prod tfvars 의 gcp_havpn_interface_ips 로 전달
 [2] envs/aws-prod  Phase 1 (enable_cluster_resources=false)

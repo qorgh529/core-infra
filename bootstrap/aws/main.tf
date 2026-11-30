@@ -136,7 +136,11 @@ data "aws_iam_policy_document" "ci_plan_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_org}/${var.infra_repo_name}:pull_request"]
+      values = [
+        "repo:${var.github_org}/${var.infra_repo_name}:pull_request",
+        # drift.yml (workflow_dispatch) runs from the default branch
+        "repo:${var.github_org}/${var.infra_repo_name}:ref:refs/heads/main",
+      ]
     }
   }
 }

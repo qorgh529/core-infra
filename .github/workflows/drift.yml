@@ -79,7 +79,8 @@ jobs:
             gcloud storage cp "gs://${GCP_STATE_BUCKET}/tfvars/${area}/terraform.tfvars" "${root}/terraform.tfvars" --quiet
           fi
 
-          terraform -chdir="${root}" init -input=false >/dev/null
+          if [ "$cloud" = "aws" ]; then state_bucket="${AWS_STATE_BUCKET}"; else state_bucket="${GCP_STATE_BUCKET}"; fi
+          terraform -chdir="${root}" init -input=false -backend-config="bucket=${state_bucket}" >/dev/null
           set +e
           terraform -chdir="${root}" plan -lock=false -detailed-exitcode -input=false -no-color \
             -var-file=../../tfvars/common.tfvars -var-file="${cloud}-common.tfvars" -var-file=terraform.tfvars >/dev/null 2>&1
