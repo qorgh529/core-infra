@@ -22,8 +22,9 @@ ROOT_DIRS := bootstrap/aws bootstrap/gcp envs/aws-prod envs/gcp-prod
 # 공통 변수 파일 목록 (check-common-vars에서 내용 동일 여부 비교)
 COMMON_VAR_FILES := $(wildcard bootstrap/*/common_variables.tf envs/*/common_variables.tf modules/aws/*/common_variables.tf modules/gcp/*/common_variables.tf)
 
-# PHASE=1 -> enable_cluster_resources=false (before EKS/GKE), PHASE=2 -> true (after manual cluster creation)
-# PHASE=1: EKS/GKE 생성 전 / PHASE=2: 클러스터 수동 생성 후
+# PHASE=1 -> enable_cluster_resources=false (base resources before clusters are up)
+# PHASE=2 -> enable_cluster_resources=true (after EKS/GKE clusters are provisioned via Terraform & running)
+# PHASE=1: 클러스터 미기동·기반 리소스 단계 / PHASE=2: EKS·GKE 생성 및 기동 후 연동 단계
 PHASE ?= 1
 # PHASE 값으로 enable_cluster_resources 변수 플래그 생성 (2면 true, 그 외 false)
 CLUSTER_FLAG = -var=enable_cluster_resources=$(if $(filter 2,$(PHASE)),true,false)
@@ -97,6 +98,7 @@ clean:
 # (root-name: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
 # plan: 범용 읽기 전용 plan. 사용: make plan DIR=<루트> [OUT=파일] [EXTRA=추가옵션]
 # - 버킷에서 tfvars 2개를 받아옴 (SKIP_FETCH=1이면 다운로드 생략, 로컬 파일 사용)
+# - 받아온 tfvars는 종료 시(정상/오류 모두) trap으로 자동 삭제 (SKIP_FETCH=1 시 로컬 파일 보존)
 # - -lock=false: state 잠금을 잡지 않아 다른 작업을 막지 않음
 # - OUT 지정 시 plan 결과를 파일로 저장 (apply는 수동)
 plan:
@@ -109,6 +111,7 @@ plan:
 		*) echo "Usage: make plan DIR=<bootstrap/aws|bootstrap/gcp|envs/aws-prod|envs/gcp-prod> [OUT=plan.tfplan] [EXTRA=...]"; exit 1 ;; \
 	esac; \
 	if [ "$${SKIP_FETCH:-0}" != "1" ]; then \
+		trap 'rm -f "$(DIR)/common.tfvars" "$(DIR)/terraform.tfvars"' EXIT; \
 		if [ "$$cloud" = "aws" ]; then \
 			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
 			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/$$key/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
