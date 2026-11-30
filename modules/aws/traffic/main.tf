@@ -78,6 +78,23 @@ resource "aws_cloudfront_distribution" "this" {
     vpc_origin_config {
       vpc_origin_id = aws_cloudfront_vpc_origin.alb[0].id
     }
+
+    # Origin domain is origin.<domain> (ALB TLS SNI), so the WAS never sees the
+    # viewer host. Inject forwarded headers so redirects target the public domain.
+    custom_header {
+      name  = "X-Forwarded-Host"
+      value = var.domain_name
+    }
+
+    custom_header {
+      name  = "X-Forwarded-Proto"
+      value = "https"
+    }
+
+    custom_header {
+      name  = "X-Forwarded-Port"
+      value = "443"
+    }
   }
 
   default_cache_behavior {
