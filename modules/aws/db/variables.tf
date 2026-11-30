@@ -29,7 +29,7 @@ variable "eks_cluster_security_group_id" {
 variable "rds_engine_version" {
   description = "Explicit MySQL 8.4 minor version (auto_minor_version_upgrade is disabled per governance 3.1)"
   type        = string
-  default     = "8.4.4"
+  default     = "8.4.11"
 }
 
 variable "rds_instance_class" {
