@@ -140,6 +140,9 @@ data "aws_iam_policy_document" "ci_plan_assume" {
         "repo:${var.github_org}/${var.infra_repo_name}:pull_request",
         # drift.yml (workflow_dispatch) runs from the default branch
         "repo:${var.github_org}/${var.infra_repo_name}:ref:refs/heads/main",
+        # Repos with GitHub immutable OIDC subjects: repo:<org>@<id>/<repo>@<id>:...
+        "repo:${var.github_org}@*/${var.infra_repo_name}@*:pull_request",
+        "repo:${var.github_org}@*/${var.infra_repo_name}@*:ref:refs/heads/main",
       ]
     }
   }
