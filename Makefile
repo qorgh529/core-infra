@@ -1,23 +1,39 @@
+# =============================================================================
+# VetCore Infra Makefile
+# - 로컬 검증(fmt/validate/tflint)과 읽기 전용 plan 실행을 돕는 헬퍼
+# - terraform apply 타깃은 v0.3/v0.4 규칙에 따라 의도적으로 제공하지 않음
+#   (apply는 항상 사람이 직접 수동 실행)
+# =============================================================================
+
+# 레시피를 bash로 실행 (set -o pipefail 등 bash 기능 사용)
 SHELL := /usr/bin/env bash
+# 인자 없이 make 실행 시 help 출력
 .DEFAULT_GOAL := help
 
+# tfstate/tfvars 보관 버킷 (?= 이므로 환경변수·명령행으로 덮어쓰기 가능)
 AWS_STATE_BUCKET ?= vetcore-aws-prod-sec-cmn-s3-tfstate
 GCP_STATE_BUCKET ?= vetcore-gcp-prod-sec-cmn-gcs-tfstate
 
 # 4 roots: bootstrap (per cloud) + one env root per cloud calling modules/<cloud>/*
+# 검증·tflint 대상 Terraform 루트 디렉터리 4개
 ROOT_DIRS := bootstrap/aws bootstrap/gcp envs/aws-prod envs/gcp-prod
 
 # Every file holding the shared common variables (roots + child modules)
+# 공통 변수 파일 목록 (check-common-vars에서 내용 동일 여부 비교)
 COMMON_VAR_FILES := $(wildcard bootstrap/*/common_variables.tf envs/*/common_variables.tf modules/aws/*/common_variables.tf modules/gcp/*/common_variables.tf)
 
 # PHASE=1 -> enable_cluster_resources=false (before EKS/GKE), PHASE=2 -> true (after manual cluster creation)
+# PHASE=1: EKS/GKE 생성 전 / PHASE=2: 클러스터 수동 생성 후
 PHASE ?= 1
+# PHASE 값으로 enable_cluster_resources 변수 플래그 생성 (2면 true, 그 외 false)
 CLUSTER_FLAG = -var=enable_cluster_resources=$(if $(filter 2,$(PHASE)),true,false)
 
+# 파일이 아닌 명령 타깃 선언 (동명 파일이 있어도 항상 실행)
 .PHONY: help check fmt fmt-check check-common-vars validate validate-all tflint clean \
 	plan plan-bootstrap-aws plan-bootstrap-gcp plan-aws plan-gcp \
 	plan-aws-phase1 plan-aws-phase2 plan-gcp-phase1 plan-gcp-phase2
 
+# help: 사용 가능한 타깃 요약 출력 (기본 타깃)
 help:
 	@echo "VetCore Infra Makefile (4 roots: bootstrap/aws, bootstrap/gcp, envs/aws-prod, envs/gcp-prod)"
 	@echo "  make check                  - fmt-check, check-common-vars, validate, tflint"
@@ -31,12 +47,16 @@ help:
 	@echo "  make plan DIR=<root> [OUT=] - generic read-only plan (apply is always manual, never via make)"
 	@echo "  make clean                  - remove .terraform/ working dirs"
 
+# fmt: 전체 .tf 파일을 terraform fmt로 재귀 정렬 (파일 수정됨)
 fmt:
 	terraform fmt -recursive
 
+# fmt-check: 포맷 위반만 검사, 파일 수정 없음 (CI·커밋 전 확인용)
 fmt-check:
 	terraform fmt -check -recursive
 
+# check-common-vars: 모든 common_variables.tf의 sha256이 하나로 같은지 검사
+# 하나라도 다르면 해시 목록 출력 후 실패(exit 1)
 check-common-vars:
 	@set -euo pipefail; \
 	hashes=$$(sha256sum $(COMMON_VAR_FILES) | awk '{print $$1}' | sort -u); \
@@ -45,6 +65,8 @@ check-common-vars:
 	fi; \
 	echo "OK: $(words $(COMMON_VAR_FILES)) common_variables.tf files identical ($$hashes)"
 
+# validate: 4개 루트마다 init -backend=false(원격 state 미접속) 후 terraform validate
+# 자격증명 없이 로컬에서 문법·참조 검증 가능
 validate:
 	@set -euo pipefail; \
 	for dir in $(ROOT_DIRS); do \
@@ -53,8 +75,10 @@ validate:
 		terraform -chdir="$$dir" validate; \
 	done
 
+# validate-all: validate의 별칭
 validate-all: validate
 
+# tflint: 설치돼 있으면 각 루트에 tflint 실행(로컬 모듈 포함), 없으면 SKIP
 tflint:
 	@if command -v tflint >/dev/null 2>&1; then \
 		for dir in $(ROOT_DIRS); do echo "==> tflint $$dir"; tflint --chdir="$$dir" --call-module-type=local; done; \
@@ -62,13 +86,19 @@ tflint:
 		echo "SKIP: tflint is not installed in this environment."; \
 	fi
 
+# check: 커밋 전 전체 로컬 검증 묶음 (fmt-check → common-vars → validate → tflint)
 check: fmt-check check-common-vars validate tflint
 
+# clean: 모든 .terraform/ 작업 디렉터리 삭제 (provider 캐시 초기화)
 clean:
 	find . -type d -name .terraform -prune -exec rm -rf {} +
 
 # tfvars layout in state buckets: tfvars/common.tfvars + tfvars/<root-name>/terraform.tfvars
 # (root-name: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
+# plan: 범용 읽기 전용 plan. 사용: make plan DIR=<루트> [OUT=파일] [EXTRA=추가옵션]
+# - 버킷에서 tfvars 2개를 받아옴 (SKIP_FETCH=1이면 다운로드 생략, 로컬 파일 사용)
+# - -lock=false: state 잠금을 잡지 않아 다른 작업을 막지 않음
+# - OUT 지정 시 plan 결과를 파일로 저장 (apply는 수동)
 plan:
 	@set -euo pipefail; \
 	case "$(DIR)" in \
@@ -93,24 +123,30 @@ plan:
 	terraform -chdir="$(DIR)" init -input=false >/dev/null; \
 	terraform -chdir="$(DIR)" plan -lock=false -var-file=common.tfvars -var-file=terraform.tfvars $(EXTRA) $$out_flag
 
+# plan-bootstrap-aws: bootstrap/aws 루트 plan
 plan-bootstrap-aws:
 	$(MAKE) plan DIR=bootstrap/aws
 
+# plan-bootstrap-gcp: bootstrap/gcp 루트 plan
 plan-bootstrap-gcp:
 	$(MAKE) plan DIR=bootstrap/gcp
 
+# plan-aws: envs/aws-prod plan, PHASE에 따라 enable_cluster_resources 전달
 plan-aws:
 	$(MAKE) plan DIR=envs/aws-prod EXTRA="$(CLUSTER_FLAG)"
 
+# plan-gcp: envs/gcp-prod plan, PHASE에 따라 enable_cluster_resources 전달
 plan-gcp:
 	$(MAKE) plan DIR=envs/gcp-prod EXTRA="$(CLUSTER_FLAG)"
 
+# plan-aws-phase1/2: PHASE 고정 단축 타깃 (1=클러스터 전, 2=클러스터 후)
 plan-aws-phase1:
 	$(MAKE) plan-aws PHASE=1
 
 plan-aws-phase2:
 	$(MAKE) plan-aws PHASE=2
 
+# plan-gcp-phase1/2: GCP용 PHASE 고정 단축 타깃
 plan-gcp-phase1:
 	$(MAKE) plan-gcp PHASE=1
 
