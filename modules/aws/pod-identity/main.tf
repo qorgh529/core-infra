@@ -15,9 +15,9 @@ resource "aws_eks_access_entry" "karpenter_node" {
   })
 }
 
-# ---------- EKS Pod Identity Trust Policy (lbc, karpenter, eso, db_backup) ----------
-# monitoring/keda roles removed: Prometheus Agent remote_writes over VPN (no AWS API),
-# KEDA uses CPU/Cron scalers only (no CloudWatch/SQS).
+# ---------- EKS Pod Identity Trust Policy (lbc, karpenter, eso, db_backup, monitoring, fluent_bit) ----------
+# v0.5 monitoring: monitoring = Grafana CloudWatch datasource (read-only), fluent_bit = app pod stdout -> CloudWatch Logs.
+# No keda role: KEDA uses web request / WAS CPU scalers only (no CloudWatch/SQS).
 data "aws_iam_policy_document" "pod_identity_assume" {
   statement {
     effect  = "Allow"
@@ -159,4 +159,50 @@ resource "aws_iam_role_policy" "lbc" {
   name   = "${module.naming.prefix}-sec-app-pol-lbc"
   role   = aws_iam_role.pod_identity["lbc"].id
   policy = data.aws_iam_policy_document.lbc.json
+}
+
+# 5. Monitoring (Grafana CloudWatch datasource): read-only metrics/alarms/tags (v0.5 Section 6 #1)
+data "aws_iam_policy_document" "monitoring" {
+  statement {
+    sid    = "GrafanaCloudWatchReadOnly"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:ListMetrics",
+      "ec2:DescribeRegions",
+      "tag:GetResources",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "monitoring" {
+  name   = "${module.naming.prefix}-sec-app-pol-monitoring"
+  role   = aws_iam_role.pod_identity["monitoring"].id
+  policy = data.aws_iam_policy_document.monitoring.json
+}
+
+# 6. Fluent Bit: app pod stdout -> CloudWatch Logs /aws/eks/<cluster>/application* only (v0.5 Section 6 #3)
+data "aws_iam_policy_document" "fluent_bit" {
+  statement {
+    sid    = "FluentBitAppLogsWrite"
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+      "logs:PutRetentionPolicy",
+    ]
+    resources = [
+      "arn:aws:logs:*:*:log-group:/aws/eks/*/application*",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "fluent_bit" {
+  name   = "${module.naming.prefix}-sec-app-pol-fluentbit"
+  role   = aws_iam_role.pod_identity["fluent_bit"].id
+  policy = data.aws_iam_policy_document.fluent_bit.json
 }

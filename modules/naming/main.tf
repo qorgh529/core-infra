@@ -49,15 +49,17 @@ locals {
     ecr_web            = "${var.project}/web"
 
     # AWS IAM & EKS Pod Identity (EKS is created manually; IAM/Pod Identity managed by Terraform)
-    eks_cluster            = "${local.prefix}-pri-app-eks"
-    eks_cluster_role       = "${local.prefix}-sec-app-role-eks-cluster"
-    eks_node_role          = "${local.prefix}-sec-app-role-eks-node"
-    karpenter_node_role    = "${local.prefix}-sec-app-role-karpenter-node"
-    karpenter_sqs          = "${local.prefix}-sec-app-sqs-karpenter"
-    pod_identity_lbc       = "${local.prefix}-sec-app-iam-lbc"
-    pod_identity_karpenter = "${local.prefix}-sec-app-iam-karpenter"
-    pod_identity_db_backup = "${local.prefix}-sec-app-iam-dbbackup"
-    pod_identity_eso       = "${local.prefix}-sec-app-iam-eso"
+    eks_cluster             = "${local.prefix}-pri-app-eks"
+    eks_cluster_role        = "${local.prefix}-sec-app-role-eks-cluster"
+    eks_node_role           = "${local.prefix}-sec-app-role-eks-node"
+    karpenter_node_role     = "${local.prefix}-sec-app-role-karpenter-node"
+    karpenter_sqs           = "${local.prefix}-sec-app-sqs-karpenter"
+    pod_identity_lbc        = "${local.prefix}-sec-app-iam-lbc"
+    pod_identity_karpenter  = "${local.prefix}-sec-app-iam-karpenter"
+    pod_identity_db_backup  = "${local.prefix}-sec-app-iam-dbbackup"
+    pod_identity_eso        = "${local.prefix}-sec-app-iam-eso"
+    pod_identity_monitoring = "${local.prefix}-sec-app-iam-monitoring"
+    pod_identity_fluent_bit = "${local.prefix}-sec-app-iam-fluentbit"
 
     # AWS DB & Cache
     rds_mysql                = "${local.prefix}-sec-db-rds-primary"

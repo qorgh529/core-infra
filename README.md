@@ -58,7 +58,7 @@ infra/
     │   ├── edge/                    # Route 53 호스팅 영역(prevent_destroy), origin. ACM, ALB SG(use_vpc_origin_sg)
     │   ├── iam/                     # EKS 클러스터·노드 역할, Karpenter 노드 역할·SQS·EventBridge
     │   ├── eks/                     # EKS 클러스터, ng-system MNG(m6i.large, AL2023, 2a/2c, node-role=system taint), 애드온 — 현하님 담당  [예약]
-    │   ├── pod-identity/            # EKS Pod Identity 역할·연결(lbc/karpenter/eso/db_backup), Karpenter Access Entry  ← Phase 2
+    │   ├── pod-identity/            # EKS Pod Identity 역할·연결(lbc/karpenter/eso/db_backup/monitoring/fluent_bit), Karpenter Access Entry  ← Phase 2
     │   ├── db/                      # RDS MySQL 8.4(manage_master_user_password=true, binlog ROW·FULL), Secrets Manager 항목, RDS 알람
     │   ├── cache/                   # ElastiCache Valkey(Redis 호환), engine valkey 8.0, 서브넷·SG, 시크릿 항목
     │   └── traffic/                 # CloudFront·VPC origin, Route 53 페일오버/헬스체크, us-east-1 알람(aws.us_east_1 alias), SNS
@@ -141,7 +141,7 @@ v0.4부터 EKS·GKE는 Terraform(`modules/aws/eks`, `modules/gcp/gke`)으로 생
 
 ## 팀 피드백 반영 사항 (유지)
 
-- **EKS Pod Identity:** IRSA/OIDC 공급자 대신 `eks-pod-identity-agent` 애드온 + `pods.eks.amazonaws.com` 신뢰 정책 사용. 역할은 `lbc`, `karpenter`, `eso`, `db_backup` 4개이며 `monitoring`/`keda` 역할은 두지 않습니다(v4 모니터링은 AWS 내부 VictoriaMetrics로 수집해 VPN `remote_write`가 없음, KEDA는 웹 요청 수 / WAS CPU 스케일러).
+- **EKS Pod Identity:** IRSA/OIDC 공급자 대신 `eks-pod-identity-agent` 애드온 + `pods.eks.amazonaws.com` 신뢰 정책 사용. 역할은 `lbc`, `karpenter`, `eso`, `db_backup`, `monitoring`(Grafana CloudWatch ReadOnly: `cloudwatch:GetMetricData`/`ListMetrics`/`DescribeAlarms`, `ec2:DescribeRegions`, `tag:GetResources`, SA `monitoring:grafana`), `fluent_bit`(CloudWatch Logs Write: `/aws/eks/*/application*` 로그 그룹 한정 `logs:CreateLogGroup`/`CreateLogStream`/`PutLogEvents`/`DescribeLogStreams`/`PutRetentionPolicy`, SA `monitoring:fluent-bit`) 6개입니다(v0.5). `keda` 역할은 여전히 두지 않습니다(KEDA는 웹 요청 수 / WAS CPU 스케일러, AWS API 미사용). 네임스페이스/SA는 `pod_identity_service_accounts`로 변경 가능하며, 역할 ARN은 `pod_identity_monitoring_role_arn`, `pod_identity_fluent_bit_role_arn` 출력으로 노출합니다.
 - **DR 페일백 백업 (`modules/gcp/db`):** Cloud SQL 덤프 → GCS 덤프 버킷 → AWS RDS 복원. EKS `mysqldump` Job은 `db_backup` Pod Identity 역할 → `modules/gcp/db`의 WIF(AWS 공급자) → `dr-dbbackup` GSA(덤프 버킷 한정 `roles/storage.objectAdmin`) 경로로 접근하고 장기 JSON 키를 쓰지 않습니다. 덤프 버킷은 버전 관리 + 수명주기(기본 14일 보존·이전 버전 7일) + `force_destroy = false` + `prevent_destroy = true`라 `envs/gcp-prod`를 내려도 백업이 남습니다.
 - **ElastiCache Valkey(Redis 호환):** `modules/aws/cache`는 엔진 `valkey` 8.0을 사용합니다.
 - **RDS 마스터 비밀번호:** `manage_master_user_password = true`(Secrets Manager 관리), 앱 시크릿은 항목(shell)만 생성.
@@ -152,7 +152,7 @@ v0.4부터 EKS·GKE는 Terraform(`modules/aws/eks`, `modules/gcp/gke`)으로 생
 1. **`Private Only` EKS 환경에서의 CloudShell CLI 제약:** AWS CloudShell은 퍼블릭 네트워크에서 실행되므로 `Private Only` EKS API 엔드포인트에 `kubectl`/`eksctl`로 직접 접속할 수 없습니다. `aws eks describe-*`/`update-*` 같은 AWS API 호출은 CloudShell에서 가능하고, `kubectl` 작업은 Bastion/VPN/SSM Session Manager(관리 EC2) 경유로 수행합니다. 최초 생성 시에는 엔드포인트를 임시로 `Public+Private`(허용 CIDR 제한)로 두고, 애드온·Phase 2 적용·Argo CD 설치 후 `Private Only`로 전환합니다(`docs/clusters/eks.md`).
 2. **`drift.yml` 실행 전제조건 (클러스터 기동 상태):** state 버킷 tfvars가 `enable_cluster_resources = true`인 상태에서 클러스터(EKS/GKE)가 `destroy`되어 있으면 `envs/aws-prod`(`data "aws_eks_cluster"`)·`envs/gcp-prod`(GKE NEG `data`)의 plan이 실패합니다. 따라서 **`drift.yml`은 클러스터가 기동된 상태에서 실행**하거나, 클러스터를 내린 뒤에는 tfvars를 Phase 1(`false`)로 되돌린 후 실행합니다.
 
-## 모니터링 역할 분담 (v4 확정안)
+## 모니터링 역할 분담 (v4 확정안 + v0.5 Grafana A안)
 
 v3(GCP GKE `system` 노드 중앙 관측 + VPN `remote_write`)를 대체합니다.
 
@@ -162,6 +162,10 @@ v3(GCP GKE `system` 노드 중앙 관측 + VPN `remote_write`)를 대체합니�
 | AWS Global (`us-east-1`) | CloudFront 경보, Route 53 헬스체크 (`modules/aws/traffic`, `aws.us_east_1`) | `us-east-1` SNS → Slack (서울 리전 장애와 독립 감지) |
 | GCP Pilot Light DR (`asia-northeast3`) | 평시 앱 Pod 0 → **GCP Cloud Monitoring 단독**: DMS 상태·Cloud SQL 복제 지연(RPO) 알람, 외부 Uptime Check, DR 전환 시 GKE·Cloud SQL·LB 관측 | Cloud Monitoring → Slack |
 
+- **Grafana 접속(v0.5 A안):** 기존 서비스 도메인의 `/gra`·`/gra/*` 경로를 기존 CloudFront + ALB로 제공하고, CloudFront Functions에서 회사 공인 IP만 허용합니다(WAF 미사용). v0.41의 전용 도메인·Internal ALB·전용 ACM·Private Hosted Zone 구성은 대체되었습니다. Grafana CloudWatch 데이터소스(`ap-northeast-2`·`us-east-1`)는 `monitoring` Pod Identity(조회 전용)를 사용합니다.
+- **앱 파드 로그:** Fluent Bit(aws-for-fluent-bit) DaemonSet → CloudWatch Logs `/aws/eks/<cluster>/application`, 앱 네임스페이스 한정, 보관 14~30일, `fluent_bit` Pod Identity 사용.
+- **Uptime Check:** GCP Cloud Monitoring Uptime Check 대상은 서비스 루트 `https://bespin-core.cloud`입니다(회사 IP로 제한되는 `/gra`와 구분).
+- **`mysqld_exporter`:** Secrets Manager `vetcore/prod/db/exporter`에 `host`·`port`·`username`·`password` 키를 분리 저장하고 ESO 템플릿으로 `.my.cnf`를 생성합니다(v0.15+는 `DATA_SOURCE_NAME` 미지원, `gitops` 소관).
 - VictoriaMetrics·vmalert·Grafana 배포는 `gitops` 레포 소관이고, Terraform은 SNS·CloudWatch 알람·Cloud Monitoring 알람/Uptime Check·알림 채널만 관리합니다.
 
 ## Terraform 운영 프로세스 (멘토 피드백 반영)

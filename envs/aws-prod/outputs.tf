@@ -120,7 +120,7 @@ output "iam_karpenter_interruption_queue_arn" {
 }
 
 output "pod_identity_pod_identity_role_arns" {
-  description = "Map of EKS Pod Identity IAM role ARNs keyed by component (lbc, karpenter, eso, db_backup)"
+  description = "Map of EKS Pod Identity IAM role ARNs keyed by component (lbc, karpenter, eso, db_backup, monitoring, fluent_bit)"
   value       = try(module.pod_identity[0].pod_identity_role_arns, null)
 }
 
@@ -232,4 +232,14 @@ output "traffic_sns_alert_topic_arn" {
 output "traffic_sns_alert_topic_us_east_1_arn" {
   description = "us-east-1 SNS alert topic ARN for Route 53 health check alarms"
   value       = module.traffic.sns_alert_topic_us_east_1_arn
+}
+
+output "pod_identity_monitoring_role_arn" {
+  description = "EKS Pod Identity IAM role ARN for Grafana CloudWatch ReadOnly"
+  value       = try(module.pod_identity[0].monitoring_role_arn, null)
+}
+
+output "pod_identity_fluent_bit_role_arn" {
+  description = "EKS Pod Identity IAM role ARN for Fluent Bit CloudWatch Logs write"
+  value       = try(module.pod_identity[0].fluent_bit_role_arn, null)
 }

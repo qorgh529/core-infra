@@ -14,15 +14,17 @@ variable "pod_identity_service_accounts" {
   description = "Map of Pod Identity role key to Kubernetes namespace:serviceaccount"
   type        = map(string)
   default = {
-    lbc       = "kube-system:aws-load-balancer-controller"
-    karpenter = "kube-system:karpenter"
-    eso       = "external-secrets:external-secrets"
-    db_backup = "vetcore:db-backup"
+    lbc        = "kube-system:aws-load-balancer-controller"
+    karpenter  = "kube-system:karpenter"
+    eso        = "external-secrets:external-secrets"
+    db_backup  = "vetcore:db-backup"
+    monitoring = "monitoring:grafana"
+    fluent_bit = "monitoring:fluent-bit"
   }
 
   validation {
-    condition     = alltrue([for k in ["lbc", "karpenter", "eso", "db_backup"] : contains(keys(var.pod_identity_service_accounts), k) && length(split(":", lookup(var.pod_identity_service_accounts, k, ""))) == 2])
-    error_message = "pod_identity_service_accounts must define lbc, karpenter, eso, db_backup as namespace:serviceaccount."
+    condition     = alltrue([for k in ["lbc", "karpenter", "eso", "db_backup", "monitoring", "fluent_bit"] : contains(keys(var.pod_identity_service_accounts), k) && length(split(":", lookup(var.pod_identity_service_accounts, k, ""))) == 2])
+    error_message = "pod_identity_service_accounts must define lbc, karpenter, eso, db_backup, monitoring, fluent_bit as namespace:serviceaccount."
   }
 }
 
