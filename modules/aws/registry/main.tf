@@ -84,11 +84,14 @@ data "aws_iam_policy_document" "ci_push_assume" {
     }
 
     condition {
-      test     = "StringEquals"
+      test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_org}/${var.app_repo_name}:ref:refs/heads/main",
         "repo:${var.github_org}/${var.app_repo_name}:environment:prod",
+        # Repos with GitHub immutable OIDC subjects: repo:<org>@<id>/<repo>@<id>:...
+        "repo:${var.github_org}@*/${var.app_repo_name}@*:ref:refs/heads/main",
+        "repo:${var.github_org}@*/${var.app_repo_name}@*:environment:prod",
       ]
     }
   }
