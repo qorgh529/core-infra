@@ -90,6 +90,37 @@ infra/
 - `common_variables.tf`는 루트·모듈 전체에서 바이트 단위로 동일해야 합니다 (`make check-common-vars`).
 - `envs/*-prod`의 출력값은 `<모듈명>_<출력명>` 형식으로 모든 모듈 출력을 다시 내보냅니다 (예: `vpn_tunnel_addresses`, `traffic_external_lb_ip`).
 
+### 폴더별 담당 · 리뷰(부담당)
+
+위 4개 루트와 20개 Child Module의 메인 담당과 서브(리뷰) 담당입니다. 메인 담당이 변경을 작성하고, 서브 담당이 PR을 리뷰합니다. `[구현 예정]` 모듈은 아직 코드가 없으며 담당만 먼저 정합니다.
+
+| 구분 | 경로 | 메인 담당 | 서브(리뷰) 담당 | 주요 리소스 / 역할 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Root (AWS)** | `bootstrap/aws` | CI/CD | 네트워크·DR | state S3(`use_lockfile`·버전관리·`prevent_destroy`), KMS(`prevent_destroy`), GitHub OIDC, CI plan 역할 |
+| **Root (GCP)** | `bootstrap/gcp` | CI/CD | 네트워크·DR | state GCS(버전관리·`prevent_destroy`), 필수 API, WIF 풀·GitHub 공급자, CI plan SA |
+| **Root (AWS)** | `envs/aws-prod` | CI/CD | 변경 모듈 담당 | `modules/aws/*` 호출·출력 연결, 2-Phase(`enable_cluster_resources`)·`enable_vpn` 조합 |
+| **Root (GCP)** | `envs/gcp-prod` | CI/CD | 변경 모듈 담당 | `modules/gcp/*` 호출·출력 연결, 2-Phase(`enable_cluster_resources`)·`enable_tunnels`/`enable_dms` 조합 |
+| **공통 모듈** | `modules/naming` | CI/CD | 네트워크·DR | 네이밍·단축형·공통 태그(AWS)/라벨(GCP) 규칙 |
+| **AWS 모듈** | `modules/aws/registry` | CI/CD | 네트워크·DR | ECR(`vetcore/web`, `vetcore/was`, `IMMUTABLE`), 수명주기, CI 푸시 역할 |
+| **AWS 모듈** | `modules/aws/vpc` | 네트워크·DR | EKS | VPC, 서브넷(`internal-elb`, `karpenter.sh/discovery`), NAT, IGW, VGW, 관리 EC2(SSM), DNS Firewall |
+| **AWS 모듈** | `modules/aws/vpn` | 네트워크·DR | EKS | CGW, Site-to-Site VPN(2/4 터널), 라우트 전파, `TunnelState` 알람 |
+| **AWS 모듈** | `modules/aws/edge` | 네트워크·DR | EKS | Route 53 호스팅 영역(`prevent_destroy`), `origin.` ACM, ALB SG(`use_vpc_origin_sg`) |
+| **AWS 모듈** | `modules/aws/iam` | EKS | CI/CD | EKS 클러스터·노드 역할, Karpenter 노드 역할·SQS·EventBridge |
+| **AWS 모듈** | `modules/aws/eks` `[구현 예정]` | EKS | CI/CD | EKS 클러스터, `ng-system` MNG(`m6i.large`, `AL2023`, `2a/2c`, `node-role=system` taint), 관리형 애드온 |
+| **AWS 모듈** | `modules/aws/platform` `[구현 예정]` | EKS | CI/CD | Helm 릴리스(Argo CD·ESO·LBC·KEDA·Karpenter·Prometheus·`mysqld_exporter`·Grafana·Fluent Bit) |
+| **AWS 모듈** | `modules/aws/pod-identity` | EKS | CI/CD | EKS Pod Identity 6개 역할·연결(`lbc`/`karpenter`/`eso`/`db_backup`/`monitoring`/`fluent_bit`), Karpenter Access Entry |
+| **AWS 모듈** | `modules/aws/db` | 데이터 | 앱·GKE | RDS MySQL 8.4(`manage_master_user_password=true`, binlog ROW·FULL), Secrets Manager 항목, RDS 알람 |
+| **AWS 모듈** | `modules/aws/cache` | 데이터 | 앱·GKE | ElastiCache Valkey(Redis 호환, `valkey` 8.0), 서브넷·SG, 시크릿 항목 |
+| **AWS 모듈** | `modules/aws/traffic` | 네트워크·DR | EKS | CloudFront·VPC origin(`X-Forwarded-*` 헤더), `/gra` CloudFront Functions, Route 53 페일오버/헬스체크, `us-east-1` 알람, SNS |
+| **GCP 모듈** | `modules/gcp/registry` | CI/CD | 네트워크·DR | Artifact Registry, CI 푸시 SA |
+| **GCP 모듈** | `modules/gcp/vpc` | 네트워크·DR | EKS | VPC, GKE 서브넷(+보조 대역), PSA, Cloud NAT, 방화벽, 관리 VM |
+| **GCP 모듈** | `modules/gcp/vpn` | 네트워크·DR | EKS | HA VPN, Cloud Router(BGP), 2단계 터널, 터널 상태 알람 |
+| **GCP 모듈** | `modules/gcp/iam` | 앱·GKE | 데이터 | GKE 노드 SA, `eso` GSA, Workload Identity |
+| **GCP 모듈** | `modules/gcp/gke` `[구현 예정]` | 앱·GKE | 데이터 | GKE 클러스터, `system` 노드풀, `app` 노드풀(평시 0대, DR 오토스케일러) |
+| **GCP 모듈** | `modules/gcp/platform` `[구현 예정]` | 앱·GKE | CI/CD | Helm 릴리스(Argo CD·ESO·KEDA) |
+| **GCP 모듈** | `modules/gcp/db` | 데이터 | 앱·GKE | Cloud SQL MySQL 8.4, DMS, 지연 알람, Secret Manager 항목, DR 덤프 버킷(`prevent_destroy`)·AWS WIF·`dr-dbbackup` GSA |
+| **GCP 모듈** | `modules/gcp/traffic` | 네트워크·DR | EKS | 외부 LB(`default_service` `ignore_changes`), `notice/` 정적 페이지 버킷+CDN, Cert Manager, Uptime Check(`bespin-core.cloud`), GKE NEG(`data`) |
+
 ### 모듈 간 직접 연결 (기존 루트 간 tfvars 전달 대체)
 
 
