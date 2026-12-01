@@ -1,3 +1,6 @@
+# [main.tf] 이 디렉터리의 핵심 리소스 정의
+
+# naming 모듈: 공통 변수로 리소스 이름·태그(라벨)를 표준 규칙대로 생성 — 직접 문자열로 이름 짓지 말 것
 module "naming" {
   source = "../../naming"
 
@@ -12,11 +15,13 @@ module "naming" {
   lifecycle_tag = var.lifecycle_tag
 }
 
+# module.vpc가 만든 VPC를 이름으로 조회
 data "google_compute_network" "this" {
   name = var.vpc_name
 }
 
 # ---------- Stage 1: HA VPN Gateway & Cloud Router ----------
+# 1단계: HA VPN 게이트웨이 (인터페이스 IP를 AWS CGW로 전달)
 resource "google_compute_ha_vpn_gateway" "this" {
   name        = module.naming.names.gcp_havpn
   description = "Owner: ${var.owner}. HA VPN gateway to AWS Primary."
@@ -25,6 +30,7 @@ resource "google_compute_ha_vpn_gateway" "this" {
   labels      = module.naming.tier_tags["cmn"]
 }
 
+# 1단계: BGP 라우터 — GKE 서브넷과 PSA 대역을 AWS에 광고
 resource "google_compute_router" "vpn" {
   name        = module.naming.names.gcp_vpn_router
   description = "Owner: ${var.owner}. BGP router advertising GKE subnet and Cloud SQL PSA range."
@@ -44,6 +50,7 @@ resource "google_compute_router" "vpn" {
 }
 
 # ---------- Stage 2: External Peer Gateway, Tunnels & BGP Peers ----------
+# 2단계(enable_tunnels): AWS 터널 외부 IP를 피어 게이트웨이로 등록
 resource "google_compute_external_vpn_gateway" "aws" {
   count = var.enable_tunnels ? 1 : 0
 
@@ -79,6 +86,7 @@ resource "google_compute_vpn_tunnel" "aws" {
   labels                          = module.naming.tier_tags["cmn"]
 }
 
+# 2단계: 터널별 라우터 인터페이스 (inside /30의 .2 사용)
 resource "google_compute_router_interface" "aws" {
   count = var.enable_tunnels ? var.vpn_tunnel_count : 0
 
@@ -89,6 +97,7 @@ resource "google_compute_router_interface" "aws" {
   vpn_tunnel = google_compute_vpn_tunnel.aws[count.index].name
 }
 
+# 2단계: 터널별 BGP 피어 (AWS 측 .1)
 resource "google_compute_router_peer" "aws" {
   count = var.enable_tunnels ? var.vpn_tunnel_count : 0
 
@@ -101,6 +110,7 @@ resource "google_compute_router_peer" "aws" {
 }
 
 # ---------- Cloud Monitoring: HA VPN Tunnel State Alert ----------
+# HA VPN 터널 다운 알림
 resource "google_monitoring_alert_policy" "vpn_tunnel_down" {
   count = var.enable_tunnels ? 1 : 0
 

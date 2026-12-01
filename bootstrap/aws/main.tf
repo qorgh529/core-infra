@@ -25,6 +25,7 @@ module "naming" {
   lifecycle_tag = var.lifecycle_tag
 }
 
+# root_name: 이 모듈 식별자 (태그/설명에 출처 표시용)
 locals {
   # state 버킷 이름: 기본은 naming 모듈 이름, 전역 이름 충돌 시에만 접미사를 덧붙임
   state_bucket_name = var.state_bucket_suffix != "" ? "${module.naming.names.tfstate_s3}-${var.state_bucket_suffix}" : module.naming.names.tfstate_s3
@@ -178,6 +179,7 @@ resource "aws_iam_role" "ci_plan" {
   })
 }
 
+# CI plan 역할 신뢰 정책 문서 (GitHub OIDC 토큰의 aud·sub 조건 검사)
 data "aws_iam_policy_document" "ci_plan_assume" {
   statement {
     effect  = "Allow"

@@ -1,9 +1,13 @@
+# [main.tf] 이 디렉터리의 핵심 리소스 정의
+
+# DR 외부 LB 고정 IP (AWS Route 53 SECONDARY 레코드가 가리킴)
 resource "google_compute_global_address" "lb" {
   name        = module.naming.names.gcp_lb_ip
   description = "Owner: ${var.owner}. External LB static IP for DR notice/failover."
 }
 
 # Exposed only through External LB Backend Bucket with Cloud CDN (governance 2.2)
+# DR 점검/공지 정적 페이지 버킷 (외부 LB 백엔드 버킷으로만 노출)
 resource "google_storage_bucket" "notice" {
   name                        = local.notice_bucket_name
   location                    = var.gcp_region
@@ -16,6 +20,7 @@ resource "google_storage_bucket" "notice" {
   }
 }
 
+# 공지 버킷 백엔드 (Cloud CDN 활성)
 resource "google_compute_backend_bucket" "notice" {
   name        = module.naming.names.gcp_notice_backend
   description = "Owner: ${var.owner}. DR maintenance/notice static page backend (Cloud CDN enabled)."
@@ -24,6 +29,7 @@ resource "google_compute_backend_bucket" "notice" {
 }
 
 # ---------- GKE NEG Data Lookup & App Backend Service (controller-owned NEG is read-only) ----------
+# (Phase 2) GKE 컨트롤러가 만든 NEG 조회 — Terraform이 생성하지 않음
 data "google_compute_network_endpoint_group" "web" {
   count = local.attach_gke_neg ? 1 : 0
 
@@ -31,6 +37,7 @@ data "google_compute_network_endpoint_group" "web" {
   zone = var.gcp_zone
 }
 
+# GKE WEB NEG용 HTTP 헬스체크
 resource "google_compute_health_check" "app" {
   count = local.attach_gke_neg ? 1 : 0
 
@@ -43,6 +50,7 @@ resource "google_compute_health_check" "app" {
   }
 }
 
+# GKE 앱 백엔드 서비스 (DR 승격 시 URL Map을 수동 전환)
 resource "google_compute_backend_service" "app" {
   count = local.attach_gke_neg ? 1 : 0
 
@@ -60,6 +68,7 @@ resource "google_compute_backend_service" "app" {
 }
 
 # URL Map defaults to notice bucket; ignore_changes on default_service allows manual DR cutover without drift conflict
+# URL Map: 기본은 공지 버킷, default_service 변경은 ignore_changes로 수동 전환 허용
 resource "google_compute_url_map" "this" {
   name            = module.naming.names.gcp_lb_url_map
   description     = "Owner: ${var.owner}. Defaults to notice bucket; switched to GKE backend only after DR promotion approval."
@@ -71,6 +80,7 @@ resource "google_compute_url_map" "this" {
 }
 
 # ---------- Certificate Manager (Optional HTTPS) ----------
+# (enable_https_cert) Certificate Manager DNS 인증 — CNAME은 AWS Route 53에 생성
 resource "google_certificate_manager_dns_authorization" "this" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -80,6 +90,7 @@ resource "google_certificate_manager_dns_authorization" "this" {
   labels      = module.naming.tier_tags["web"]
 }
 
+# (enable_https_cert) DR 도메인용 관리형 TLS 인증서
 resource "google_certificate_manager_certificate" "this" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -93,6 +104,7 @@ resource "google_certificate_manager_certificate" "this" {
   }
 }
 
+# HTTPS 프록시가 참조할 인증서 맵
 resource "google_certificate_manager_certificate_map" "this" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -101,6 +113,7 @@ resource "google_certificate_manager_certificate_map" "this" {
   labels      = module.naming.tier_tags["web"]
 }
 
+# 루트 도메인용 인증서 맵 엔트리
 resource "google_certificate_manager_certificate_map_entry" "primary" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -111,6 +124,7 @@ resource "google_certificate_manager_certificate_map_entry" "primary" {
   labels       = module.naming.tier_tags["web"]
 }
 
+# DR 서브도메인용 인증서 맵 엔트리
 resource "google_certificate_manager_certificate_map_entry" "dr" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -122,12 +136,14 @@ resource "google_certificate_manager_certificate_map_entry" "dr" {
 }
 
 # ---------- External LB Proxies & Global Forwarding Rules ----------
+# 외부 LB HTTP 프록시
 resource "google_compute_target_http_proxy" "this" {
   name        = module.naming.names.gcp_lb_http_proxy
   description = "Owner: ${var.owner}. External LB HTTP proxy."
   url_map     = google_compute_url_map.this.id
 }
 
+# 80 포트 글로벌 포워딩 규칙 (고정 IP 사용)
 resource "google_compute_global_forwarding_rule" "http" {
   name                  = module.naming.names.gcp_lb_fr80
   description           = "Owner: ${var.owner}. Global HTTP forwarding rule (port 80)."
@@ -139,6 +155,7 @@ resource "google_compute_global_forwarding_rule" "http" {
   labels                = module.naming.tier_tags["web"]
 }
 
+# (enable_https_cert) 외부 LB HTTPS 프록시
 resource "google_compute_target_https_proxy" "this" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -148,6 +165,7 @@ resource "google_compute_target_https_proxy" "this" {
   certificate_map = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.this[0].id}"
 }
 
+# (enable_https_cert) 443 포트 글로벌 포워딩 규칙
 resource "google_compute_global_forwarding_rule" "https" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
 
@@ -162,6 +180,7 @@ resource "google_compute_global_forwarding_rule" "https" {
 }
 
 # ---------- Cloud Monitoring: Notification Channels & DR Notice Uptime Check ----------
+# 알림 이메일 채널 (db·vpn 모듈 알림에도 재사용)
 resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.alert_email_addresses)
 
@@ -173,6 +192,7 @@ resource "google_monitoring_notification_channel" "email" {
   }
 }
 
+# (선택) DR 공지 페이지 업타임 체크
 resource "google_monitoring_uptime_check_config" "dr_notice" {
   count = var.enable_uptime_check && var.uptime_check_host != "" ? 1 : 0
 
@@ -196,6 +216,7 @@ resource "google_monitoring_uptime_check_config" "dr_notice" {
   }
 }
 
+# (선택) 업타임 체크 실패 알림 정책
 resource "google_monitoring_alert_policy" "dr_notice_uptime" {
   count = var.enable_uptime_check && var.uptime_check_host != "" ? 1 : 0
 

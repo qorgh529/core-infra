@@ -1,3 +1,4 @@
+# [main.tf] 이 디렉터리의 핵심 리소스 정의
 # ---------- us-east-1 ACM Certificate for CloudFront ----------
 resource "aws_acm_certificate" "cloudfront" {
   provider = aws.us_east_1
@@ -15,6 +16,7 @@ resource "aws_acm_certificate" "cloudfront" {
   })
 }
 
+# CloudFront 인증서 DNS 검증 CNAME
 resource "aws_route53_record" "cf_acm_validation" {
   for_each = {
     for dvo in aws_acm_certificate.cloudfront.domain_validation_options : dvo.domain_name => {
@@ -32,6 +34,7 @@ resource "aws_route53_record" "cf_acm_validation" {
   records         = [each.value.record]
 }
 
+# CloudFront 인증서 검증 완료 대기
 resource "aws_acm_certificate_validation" "cloudfront" {
   provider = aws.us_east_1
 
@@ -40,6 +43,7 @@ resource "aws_acm_certificate_validation" "cloudfront" {
 }
 
 # ---------- CloudFront VPC Origin + Distribution ----------
+# 내부(internal) ALB를 퍼블릭 노출 없이 CloudFront 오리진으로 연결하는 VPC Origin
 resource "aws_cloudfront_vpc_origin" "alb" {
   count = var.enable_cloudfront && var.internal_alb_arn != "" ? 1 : 0
 
@@ -61,6 +65,7 @@ resource "aws_cloudfront_vpc_origin" "alb" {
   })
 }
 
+# CloudFront 배포: 캐싱 비활성(동적 WAS) + 포워딩 헤더 주입
 resource "aws_cloudfront_distribution" "this" {
   count = var.enable_cloudfront && var.internal_alb_arn != "" ? 1 : 0
 
@@ -127,6 +132,7 @@ resource "aws_cloudfront_distribution" "this" {
 }
 
 # ---------- Optional GCP Certificate Manager DNS Authorization CNAME ----------
+# (선택) GCP Certificate Manager DNS 인증용 CNAME을 AWS Hosted Zone에 생성
 resource "aws_route53_record" "gcp_cert_dns_auth" {
   count = var.gcp_cert_dns_auth_record_name != "" && var.gcp_cert_dns_auth_record_value != "" ? 1 : 0
 
@@ -139,6 +145,7 @@ resource "aws_route53_record" "gcp_cert_dns_auth" {
 }
 
 # ---------- Route 53 Health Check & Failover Records ----------
+# Primary(AWS) 엔드포인트 헬스체크 — 실패 시 DNS 페일오버 트리거
 resource "aws_route53_health_check" "primary" {
   count = var.enable_failover_dns ? 1 : 0
 
@@ -154,6 +161,7 @@ resource "aws_route53_health_check" "primary" {
   })
 }
 
+# 페일오버 PRIMARY 레코드 (CloudFront 또는 대체 LB)
 resource "aws_route53_record" "primary" {
   count = var.enable_failover_dns ? 1 : 0
 
@@ -175,6 +183,7 @@ resource "aws_route53_record" "primary" {
   }
 }
 
+# 페일오버 SECONDARY 레코드 (GCP DR 외부 LB 고정 IP)
 resource "aws_route53_record" "secondary" {
   count = var.enable_failover_dns && var.secondary_lb_ip != "" ? 1 : 0
 
@@ -191,6 +200,7 @@ resource "aws_route53_record" "secondary" {
   records = [var.secondary_lb_ip]
 }
 
+# DR 사이트 직접 접근용 레코드 (점검·업타임 체크용)
 resource "aws_route53_record" "dr_direct" {
   count = var.secondary_lb_ip != "" ? 1 : 0
 
@@ -202,6 +212,7 @@ resource "aws_route53_record" "dr_direct" {
 }
 
 # ---------- SNS Alert Topics & CloudWatch Alarms ----------
+# 리전 알림 SNS 토픽 (DB·VPN·ALB 알람 공용)
 resource "aws_sns_topic" "alert" {
   name = module.naming.names.sns_alert
 
@@ -210,6 +221,7 @@ resource "aws_sns_topic" "alert" {
   })
 }
 
+# 리전 알림 토픽 이메일 구독
 resource "aws_sns_topic_subscription" "alert_email" {
   for_each = toset(var.alert_email_endpoints)
 
@@ -218,6 +230,7 @@ resource "aws_sns_topic_subscription" "alert_email" {
   endpoint  = each.value
 }
 
+# us-east-1 알림 토픽 — Route 53 헬스체크 메트릭이 us-east-1에만 게시되기 때문
 resource "aws_sns_topic" "alert_us_east_1" {
   provider = aws.us_east_1
   count    = var.enable_failover_dns ? 1 : 0
@@ -229,6 +242,7 @@ resource "aws_sns_topic" "alert_us_east_1" {
   })
 }
 
+# us-east-1 알림 토픽 이메일 구독
 resource "aws_sns_topic_subscription" "alert_email_us_east_1" {
   provider = aws.us_east_1
   for_each = var.enable_failover_dns ? toset(var.alert_email_endpoints) : toset([])
@@ -238,6 +252,7 @@ resource "aws_sns_topic_subscription" "alert_email_us_east_1" {
   endpoint  = each.value
 }
 
+# Primary 헬스체크 실패 알람 (us-east-1)
 resource "aws_cloudwatch_metric_alarm" "r53_health_check" {
   provider = aws.us_east_1
   count    = var.enable_failover_dns ? 1 : 0
@@ -265,6 +280,7 @@ resource "aws_cloudwatch_metric_alarm" "r53_health_check" {
   })
 }
 
+# (선택) ALB 5xx 오류 급증 알람
 resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
   count = var.enable_alb_5xx_alarm && var.alb_arn_suffix != "" ? 1 : 0
 

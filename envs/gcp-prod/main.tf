@@ -1,3 +1,6 @@
+# [main.tf] 이 디렉터리의 핵심 리소스 정의
+
+# naming 모듈: 공통 변수로 리소스 이름·태그(라벨)를 표준 규칙대로 생성 — 직접 문자열로 이름 짓지 말 것
 module "naming" {
   source = "../../modules/naming"
 
@@ -12,6 +15,7 @@ module "naming" {
   lifecycle_tag = var.lifecycle_tag
 }
 
+# 컨테이너 이미지 레지스트리 + CI 푸시 권한(OIDC/WIF) 모듈
 module "registry" {
   source = "../../modules/gcp/registry"
 
@@ -31,6 +35,7 @@ module "registry" {
   keep_image_count = var.keep_image_count
 }
 
+# 네트워크 기반(VPC·서브넷·NAT·관리 호스트) 모듈 — 다른 모듈 대부분이 이 출력에 의존
 module "vpc" {
   source = "../../modules/gcp/vpc"
 
@@ -54,6 +59,7 @@ module "vpc" {
   mgmt_vm_desired_status = var.mgmt_vm_desired_status
 }
 
+# AWS↔GCP Site-to-Site VPN 모듈 (DMS 복제·DR 통신 경로)
 module "vpn" {
   source = "../../modules/gcp/vpn"
 
@@ -79,6 +85,7 @@ module "vpn" {
   notification_channels = module.traffic.notification_channel_ids
 }
 
+# 클러스터·노드용 IAM(서비스 계정) 및 Karpenter 중단 처리 리소스 모듈
 module "iam" {
   source = "../../modules/gcp/iam"
 
@@ -97,6 +104,7 @@ module "iam" {
   grafana_k8s_subject               = var.grafana_k8s_subject
 }
 
+# 운영 DB(RDS / Cloud SQL 대기) + 시크릿 껍데기 + DB 알람 모듈
 module "db" {
   source = "../../modules/gcp/db"
 
@@ -129,6 +137,7 @@ module "db" {
   eks_backup_role_name           = var.eks_backup_role_name
 }
 
+# 트래픽 진입(CloudFront/외부 LB)·DNS 페일오버·알림 모듈
 module "traffic" {
   source = "../../modules/gcp/traffic"
 

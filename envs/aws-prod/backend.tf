@@ -1,3 +1,4 @@
+# [backend.tf] 원격 state 백엔드 설정 (버킷명은 -backend-config로 주입, 코드에 하드코딩하지 않음)
 # Partial backend: bucket is injected with -backend-config="bucket=<state bucket>".
 # [encrypt 를 일부러 쓰지 않는 이유 — SSE-KMS 유지]
 # - kms_key_id 없이 encrypt = true 를 넣으면 Terraform 이 업로드 때 AES256(SSE-S3) 헤더를 강제해

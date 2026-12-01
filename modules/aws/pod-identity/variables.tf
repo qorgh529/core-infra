@@ -1,15 +1,20 @@
+# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
+
+# AWS 리전
 variable "aws_region" {
   description = "AWS region"
   type        = string
   default     = "ap-northeast-2"
 }
 
+# 수동 생성한 EKS 클러스터 이름 (data source로 조회)
 variable "eks_cluster_name" {
   description = "Manually created EKS cluster name (looked up via data source)"
   type        = string
   default     = "vetcore-aws-prod-pri-app-eks"
 }
 
+# Pod Identity 역할 키 → namespace:serviceaccount 매핑
 variable "pod_identity_service_accounts" {
   description = "Map of Pod Identity role key to Kubernetes namespace:serviceaccount"
   type        = map(string)
@@ -28,11 +33,13 @@ variable "pod_identity_service_accounts" {
   }
 }
 
+# Karpenter 노드 역할 ARN (module.iam에서 배선)
 variable "karpenter_node_role_arn" {
   description = "Karpenter node IAM role ARN (wired from module.iam.karpenter_node_role_arn)"
   type        = string
 }
 
+# Karpenter 중단 SQS ARN (module.iam에서 배선)
 variable "karpenter_interruption_queue_arn" {
   description = "Karpenter interruption SQS queue ARN (wired from module.iam.karpenter_interruption_queue_arn)"
   type        = string
