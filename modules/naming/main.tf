@@ -1,7 +1,18 @@
+# =============================================================================
+# modules/naming — 이름·태그 계산 (리소스 생성 없음)
+# - 무엇: 팀 네이밍 규칙 문서의 이름 패턴과 필수 태그를 한곳에서 계산해 출력
+# - 왜: 각 모듈이 이름 문자열을 직접 조합하면 규칙 위반·오타가 생기므로 단일 소스로 관리
+# - 이름 패턴: <project>-<cloud>-<env>-<zone>-<tier>-<resource>[-suffix]
+#     zone: pub(퍼블릭) / pri(프라이빗) / sec(보안·데이터)
+#     tier: web / app / db / cmn(공통)
+# - 새 리소스를 추가할 때: names 맵에 키를 추가하고 모듈에서 module.naming.names.<키> 로 참조
+# =============================================================================
 locals {
+  # 공통 접두사: 예) vetcore-aws-prod
   prefix = "${var.project}-${var.cloud}-${var.env}"
 
   # Base tags/labels applied at provider level (tier and lifecycle are applied per resource)
+  # provider 단위 기본 태그 8개. GCP 라벨 규칙(소문자)에 맞추려 전부 lower() 처리해 AWS·GCP 공용으로 사용
   common_meta = {
     project     = lower(var.project)
     env         = lower(var.env)
@@ -13,8 +24,11 @@ locals {
     managed_by  = lower(var.managed_by)
   }
 
+  # 허용되는 tier 값 목록 (이 4개 외 tier 는 tier_tags 에서 키가 없어 plan 시 오류로 드러남)
   tiers = toset(["web", "app", "db", "cmn"])
 
+  # tier 별 리소스 태그: { db = { tier = "db", lifecycle = "persistent" }, ... }
+  # provider 기본 태그로는 리소스마다 다른 tier 를 줄 수 없어 리소스 tags 에서 따로 병합
   tier_tags = {
     for t in local.tiers : t => {
       tier      = t
@@ -23,8 +37,10 @@ locals {
   }
 
   # Standard resource names (naming-convention & 2nd mentoring 17-root spec)
+  # 표준 리소스 이름 맵. 접두사(local.prefix) 대신 var.project 로 시작하는 항목은
+  # 서비스 이름 길이 제한(GCP SA 6~30자 등)이나 경로형 이름(ECR·Secrets Manager) 규칙 때문에 축약한 것
   names = {
-    # AWS Common / Network
+    # AWS Common / Network (VPC·서브넷·NAT·VPN·관리용 EC2·tfstate·CI 역할)
     vpc                = "${local.prefix}-pri-cmn-vpc"
     igw                = "${local.prefix}-pub-cmn-igw"
     public_subnet_base = "${local.prefix}-pub-cmn-subnet"
@@ -49,6 +65,7 @@ locals {
     ecr_web            = "${var.project}/web"
 
     # AWS IAM & EKS Pod Identity (EKS is created manually; IAM/Pod Identity managed by Terraform)
+    # EKS 클러스터·노드 역할과 컨트롤러(LBC·Karpenter·ESO 등)별 Pod Identity 역할 이름
     eks_cluster             = "${local.prefix}-pri-app-eks"
     eks_cluster_role        = "${local.prefix}-sec-app-role-eks-cluster"
     eks_node_role           = "${local.prefix}-sec-app-role-eks-node"
@@ -61,7 +78,7 @@ locals {
     pod_identity_monitoring = "${local.prefix}-sec-app-iam-monitoring"
     pod_identity_fluent_bit = "${local.prefix}-sec-app-iam-fluentbit"
 
-    # AWS DB & Cache
+    # AWS DB & Cache (RDS·ElastiCache·Secrets Manager 경로형 이름)
     rds_mysql                = "${local.prefix}-sec-db-rds-primary"
     rds_sng                  = "${local.prefix}-sec-db-rds-sng"
     rds_pg                   = "${local.prefix}-sec-db-rds-pg"
@@ -77,7 +94,7 @@ locals {
     aws_secret_redis         = "${var.project}/${var.env}/redis"
     aws_secret_monitoring_rw = "${var.project}/${var.env}/monitoring/remote-write"
 
-    # AWS Edge / Web
+    # AWS Edge / Web (ALB·ACM·WAF·CloudFront·Route 53 헬스체크)
     alb_ext        = "${local.prefix}-pub-web-alb"
     alb_sg_cf      = "${local.prefix}-pub-web-sg-cf"
     alb_sg_r53hc   = "${local.prefix}-pub-web-sg-r53hc"
@@ -97,7 +114,7 @@ locals {
     cw_rds_connections = "${local.prefix}-sec-db-cw-rds-conn"
     cw_vpn_tunnel_base = "${local.prefix}-sec-cmn-cw-vpn"
 
-    # GCP Common / Network / VPN
+    # GCP Common / Network / VPN (DR 대기 사이트 네트워크·HA VPN)
     tfstate_gcs         = "${var.project}-gcp-${var.env}-sec-cmn-gcs-tfstate"
     gcp_app_subnet      = "${local.prefix}-pri-app-subnet"
     gcp_psa             = "${local.prefix}-sec-db-psa"
@@ -112,7 +129,7 @@ locals {
     gcp_vpn_tunnel_base = "${local.prefix}-pri-cmn-vpn-aws"
     gcp_ar_repo         = "${local.prefix}-pri-cmn-ar"
 
-    # GCP DB & Secrets
+    # GCP DB & Secrets (Cloud SQL 대기 DB·DMS 복제·덤프 버킷)
     gcp_sql_mysql                 = "${local.prefix}-sec-db-sql-standby"
     gcp_dms_src_rds               = "${local.prefix}-sec-db-dms-src-rds"
     gcp_dms_dst_sql               = "${local.prefix}-sec-db-dms-dst-sql"
@@ -122,7 +139,7 @@ locals {
     gcp_secret_mail               = "${var.project}-${var.env}-mail"
     gcp_secret_monitoring_grafana = "${var.project}-${var.env}-monitoring-grafana"
 
-    # GCP Web / Edge & Cloud Monitoring
+    # GCP Web / Edge & Cloud Monitoring (외부 LB·공지 페이지·인증서·업타임 알림)
     gcp_lb_ip           = "${local.prefix}-pub-web-lb-ip"
     gcp_lb_url_map      = "${local.prefix}-pub-web-lb"
     gcp_lb_http_proxy   = "${local.prefix}-pub-web-lb-http"
@@ -142,6 +159,7 @@ locals {
     gcp_alert_vpn       = "${local.prefix}-sec-cmn-alert-vpn"
 
     # GCP Service Accounts & WIF (shortened per 6~30 / 32 char limit)
+    # SA ID 6~30자, WIF 풀·프로바이더 ID 32자 제한 때문에 zone·tier 토큰을 생략한 축약형
     gcp_sa_gke_node = "${var.project}-${var.env}-gke-node"
     gcp_sa_eso      = "${var.project}-${var.env}-eso"
     gcp_sa_grafana  = "${var.project}-${var.env}-grafana"
