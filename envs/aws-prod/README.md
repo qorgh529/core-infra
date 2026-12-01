@@ -30,7 +30,7 @@ VetCore는 AWS를 운영(Primary), GCP를 Pilot Light DR(standby)로 쓰는 멀�
 | 파일 | 한 줄 요약 |
 |---|---|
 | `versions.tf` | Terraform `>= 1.11`, `aws ~> 5.80`, `random ~> 3.6` |
-| `backend.tf` | `backend "s3"` partial (key `envs/aws-prod/terraform.tfstate`, `use_lockfile`) |
+| `backend.tf` | `backend "s3"` partial (key `envs/aws-prod/terraform.tfstate`, `use_lockfile`, `encrypt` 생략 → 버킷 기본 SSE-KMS) |
 | `providers.tf` | 기본 `aws` + `aws.us_east_1` 별칭 프로바이더 |
 | `common_variables.tf` | 공통 변수 7개 (모든 루트·모듈과 해시 동일) |
 | `variables.tf` | 모듈 간 배선되지 않는 모든 입력의 합집합 (토글·CIDR·DB·캐시·트래픽 등) |
@@ -44,8 +44,9 @@ VetCore는 AWS를 운영(Primary), GCP를 Pilot Light DR(standby)로 쓰는 멀�
 - **왜:** `random`은 child module(DB/캐시 비밀번호 등 생성)에서 쓰이므로 루트에서 버전을 고정합니다. S3 `use_lockfile` 사용을 위해 Terraform 1.11+.
 
 ### `backend.tf`
-- **내용:** `backend "s3"` { `key = "envs/aws-prod/terraform.tfstate"`, `region = "ap-northeast-2"`, `encrypt = true`, `use_lockfile = true` }, `bucket` 미지정.
+- **내용:** `backend "s3"` { `key = "envs/aws-prod/terraform.tfstate"`, `region = "ap-northeast-2"`, `use_lockfile = true` }, `bucket` 미지정. `encrypt`는 일부러 넣지 않음.
 - **왜:** **Partial Backend** — 버킷은 `bootstrap/aws` 출력(`state_bucket_name`)을 `-backend-config="bucket=<STATE_BUCKET>"`로 주입. DynamoDB 없이 S3 네이티브 잠금 사용.
+- **`encrypt` 생략 이유:** `kms_key_id` 없이 `encrypt = true`를 넣으면 Terraform이 업로드 시 `AES256` 헤더를 강제해 버킷 기본 SSE-KMS 암호화를 덮어씁니다. 생략하면 S3 버킷 기본 암호화(`bootstrap/aws`가 만든 KMS 키)가 자동 적용됩니다.
 
 ### `providers.tf`
 - **내용:**
