@@ -43,7 +43,6 @@ resource "google_compute_subnetwork" "app" {
   }
 }
 
-# Cloud SQL Private Services Access (PSA)
 # Cloud SQL Private Services Access 예약 대역
 resource "google_compute_global_address" "psa" {
   name          = module.naming.names.gcp_psa
@@ -55,7 +54,6 @@ resource "google_compute_global_address" "psa" {
   network       = google_compute_network.this.id
 }
 
-# Default deletion policy kept per governance 3.1 (avoid ABANDON leaving orphaned peerings)
 # PSA 피어링 연결 (기본 삭제 정책 유지 — ABANDON 시 고아 피어링 방지)
 resource "google_service_networking_connection" "psa" {
   network                 = google_compute_network.this.id
@@ -63,7 +61,6 @@ resource "google_service_networking_connection" "psa" {
   reserved_peering_ranges = [google_compute_global_address.psa.name]
 }
 
-# Export/import custom routes so Google-managed Cloud SQL VPC learns AWS VPN routes for DMS
 # PSA 피어링 커스텀 경로 import/export — Cloud SQL이 AWS VPN 경로를 학습(DMS용)
 resource "google_compute_network_peering_routes_config" "psa" {
   network              = google_compute_network.this.name
@@ -72,7 +69,7 @@ resource "google_compute_network_peering_routes_config" "psa" {
   export_custom_routes = true
 }
 
-# Cloud NAT (dedicated router separate from VPN BGP router, validated in dr-vpn-poc)
+# Cloud NAT (VPN BGP 라우터와 분리된 전용 라우터, dr-vpn-poc에서 검증)
 # Cloud NAT 전용 라우터 (VPN BGP 라우터와 분리)
 resource "google_compute_router" "nat" {
   name        = module.naming.names.gcp_nat_router
@@ -90,7 +87,6 @@ resource "google_compute_router_nat" "this" {
   source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
 }
 
-# Sole SSH exception: IAP TCP forwarding range only (governance 2.2)
 # 유일한 SSH 예외: IAP TCP 포워딩 대역에서만 22 허용
 resource "google_compute_firewall" "iap_ssh" {
   name          = module.naming.names.gcp_fw_iap_ssh
@@ -106,7 +102,7 @@ resource "google_compute_firewall" "iap_ssh" {
   }
 }
 
-# Google Cloud Load Balancer Health Check prober ranges (35.191.0.0/16, 130.211.0.0/22)
+# Google Cloud LB 헬스체크 프로버 대역 (35.191.0.0/16, 130.211.0.0/22)
 # Google LB 헬스체크 프로버 대역 허용 (NEG 엔드포인트용)
 resource "google_compute_firewall" "allow_hc" {
   name          = module.naming.names.gcp_fw_allow_hc
@@ -121,7 +117,6 @@ resource "google_compute_firewall" "allow_hc" {
   }
 }
 
-# Private Management VM (IAP-only, kept TERMINATED when not in use)
 # 프라이빗 관리 VM (IAP 전용, 평시 TERMINATED로 비용 절감)
 resource "google_compute_instance" "mgmt" {
   count = var.enable_mgmt_vm ? 1 : 0

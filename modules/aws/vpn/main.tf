@@ -20,7 +20,7 @@ locals {
   connection_count = var.vpn_tunnel_count / 2
 }
 
-# Look up same-cloud resources by unique ID (no terraform_remote_state, no ambiguous tag queries)
+# 같은 클라우드의 리소스는 고유 ID로 조회 (terraform_remote_state·모호한 태그 조회 없음)
 # 모듈 입력 vpc_id로 기존 VPC를 조회 (CIDR 등 속성 참조용, 생성하지 않음)
 data "aws_vpc" "this" {
   id = var.vpc_id
@@ -49,8 +49,8 @@ resource "aws_customer_gateway" "gcp" {
   })
 }
 
-# AWS PSK constraint: 8~64 chars, alphanumeric/dot/underscore, cannot start with 0.
-# [미검증] Secrets Manager storage mode for AWS S2S VPN PSK in pinned provider version (governance 3.6).
+# AWS PSK 제약: 8~64자, 영숫자/점/밑줄만 허용, 0으로 시작 불가.
+# [미검증] 고정된 provider 버전에서 AWS S2S VPN PSK의 Secrets Manager 저장 모드 지원 여부 (governance 3.6).
 resource "random_password" "psk" {
   count = var.vpn_tunnel_count
 
@@ -86,7 +86,7 @@ resource "aws_vpn_gateway_route_propagation" "private" {
   route_table_id = data.aws_route_table.private.id
 }
 
-# ---------- CloudWatch Alarm (Site-to-Site VPN TunnelState) ----------
+# ---------- CloudWatch 알람 (Site-to-Site VPN TunnelState) ----------
 # 터널 수에 따른 CGW/VPN 개수 계산 등 VPN 로컬 값
 locals {
   vpn_alarm_actions = var.sns_topic_arn != "" ? [var.sns_topic_arn] : []

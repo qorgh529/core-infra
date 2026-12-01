@@ -63,7 +63,6 @@ resource "google_storage_bucket" "tfstate" {
   depends_on = [google_project_service.apis]
 }
 
-# Workload Identity Federation Pool & GitHub OIDC Provider (no long-lived SA keys)
 # GitHub Actions OIDC 연동용 WIF 풀 — 장기 SA 키 없이 인증하기 위함
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = module.naming.names.gcp_wif_pool
@@ -93,7 +92,6 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   attribute_condition = "assertion.repository_owner == '${var.github_org}'"
 }
 
-# Read-only CI plan Service Account (governance 1.2 & 3.5)
 # PR plan 전용 읽기 전용 SA (apply 권한 없음)
 resource "google_service_account" "ci_plan" {
   account_id   = module.naming.names.gcp_sa_ci_plan

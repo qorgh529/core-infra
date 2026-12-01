@@ -48,7 +48,7 @@ resource "aws_db_subnet_group" "this" {
   })
 }
 
-# Security group without inline rules so separate roots (e.g., modules/aws/was) can attach rules safely
+# 인라인 규칙 없는 보안그룹 — 다른 루트(예: modules/aws/was)가 안전하게 규칙을 붙일 수 있도록
 # RDS 보안그룹: 규칙은 아래 개별 rule 리소스로 추가
 resource "aws_security_group" "rds" {
   name        = module.naming.names.rds_sg
@@ -92,7 +92,6 @@ resource "aws_vpc_security_group_egress_rule" "vpc_internal" {
   cidr_ipv4         = data.aws_vpc.this.cidr_block
 }
 
-# MySQL 8.4 parameter group with DMS continuous replication requirements (governance 3.1)
 # DMS 연속 복제 요구사항(binlog ROW/FULL 등)을 반영한 MySQL 8.4 파라미터 그룹
 resource "aws_db_parameter_group" "this" {
   name        = module.naming.names.rds_pg
@@ -129,9 +128,9 @@ resource "aws_db_parameter_group" "this" {
   })
 }
 
-# Master password is managed by AWS Secrets Manager so no plaintext password enters Terraform state (governance 3.6).
-# Post-apply runbook (governance 3.1): set binlog retention hours via mysql.rds_set_configuration
-# and create least-privilege DMS replication user.
+# 마스터 비밀번호는 AWS Secrets Manager가 관리하므로 평문 비밀번호가 Terraform state에 들어가지 않음 (governance 3.6).
+# apply 후 런북 (governance 3.1): mysql.rds_set_configuration으로 binlog 보존 시간을 설정하고
+# 최소 권한 DMS 복제 사용자를 생성.
 # 운영(Primary) RDS MySQL 인스턴스 — 마스터 비밀번호는 Secrets Manager 관리(state 미노출)
 resource "aws_db_instance" "this" {
   identifier                 = module.naming.names.rds_mysql
@@ -169,7 +168,7 @@ resource "aws_db_instance" "this" {
   })
 }
 
-# Secret metadata shells for ESO (values populated out-of-band so no secrets are stored in state)
+# ESO용 시크릿 메타데이터 껍데기 (값은 외부에서 입력하므로 state에 비밀값 미저장)
 # 앱 DB 계정 시크릿 껍데기 (값은 외부 입력, ESO 동기화)
 resource "aws_secretsmanager_secret" "db_app" {
   name        = module.naming.names.aws_secret_db_app
@@ -214,7 +213,7 @@ resource "aws_secretsmanager_secret" "monitoring_remote_write" {
   })
 }
 
-# IAM role placeholder for RDS dump / export workflow (naming-convention.md 3.1)
+# RDS 덤프 / 익스포트 워크플로용 IAM 역할 자리 (naming-convention.md 3.1)
 # 덤프/익스포트 역할의 신뢰 정책 문서
 data "aws_iam_policy_document" "dump_assume" {
   statement {
@@ -238,7 +237,7 @@ resource "aws_iam_role" "dump" {
   })
 }
 
-# ---------- CloudWatch Alarms (RDS Managed Metrics) ----------
+# ---------- CloudWatch 알람 (RDS 관리형 메트릭) ----------
 # 알람 액션: sns_topic_arn이 비어 있으면 알람만 만들고 알림은 보내지 않음
 locals {
   rds_alarm_actions = var.sns_topic_arn != "" ? [var.sns_topic_arn] : []

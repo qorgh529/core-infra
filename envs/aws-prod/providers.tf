@@ -9,7 +9,7 @@ provider "aws" {
   }
 }
 
-# Route 53 Health Check CloudWatch metrics are published exclusively in us-east-1 (passed to modules/aws/traffic)
+# Route 53 헬스체크 CloudWatch 메트릭은 us-east-1에만 게시됨 (modules/aws/traffic에 전달)
 # AWS 프로바이더: 리전 지정 + default_tags로 모든 리소스에 공통 태그 자동 부착
 provider "aws" {
   alias  = "us_east_1"

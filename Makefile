@@ -1,5 +1,5 @@
 # =============================================================================
-# VetCore Infra Makefile
+# VetCore 인프라 Makefile
 # - 로컬 검증(fmt/validate/tflint)과 읽기 전용 plan 실행을 돕는 헬퍼
 # - terraform apply 타깃은 v0.3/v0.4 규칙에 따라 의도적으로 제공하지 않음
 #   (apply는 항상 사람이 직접 수동 실행)
@@ -14,18 +14,14 @@ SHELL := /usr/bin/env bash
 AWS_STATE_BUCKET ?= vetcore-aws-prod-sec-cmn-s3-tfstate
 GCP_STATE_BUCKET ?= vetcore-gcp-prod-sec-cmn-gcs-tfstate
 
-# 4 roots: bootstrap (per cloud) + one env root per cloud calling modules/<cloud>/*
 # 검증·tflint 대상 Terraform 루트 디렉터리 4개
 ROOT_DIRS := bootstrap/aws bootstrap/gcp envs/aws-prod envs/gcp-prod
 
-# Every file holding the shared common variables (roots + child modules)
 # 공통 변수 파일 목록 (check-common-vars에서 내용 동일 여부 비교)
 # - modules/naming/common_variables.tf 포함: 모든 루트가 호출하는 naming 모듈도 같은 공통 변수를
 #   받으므로, 여기만 따로 수정돼 태그·이름이 어긋나는 것을 해시 비교로 잡기 위함 (PR #7 리뷰 ⑤)
 COMMON_VAR_FILES := $(wildcard bootstrap/*/common_variables.tf envs/*/common_variables.tf modules/aws/*/common_variables.tf modules/gcp/*/common_variables.tf modules/naming/common_variables.tf)
 
-# PHASE=1 -> enable_cluster_resources=false (base resources before clusters are up)
-# PHASE=2 -> enable_cluster_resources=true (after EKS/GKE clusters are provisioned via Terraform & running)
 # PHASE=1: 클러스터 미기동·기반 리소스 단계 / PHASE=2: EKS·GKE 생성 및 기동 후 연동 단계
 PHASE ?= 1
 # PHASE 값으로 enable_cluster_resources 변수 플래그 생성 (2면 true, 그 외 false)
@@ -115,11 +111,11 @@ check: fmt-check check-common-vars validate tflint
 clean:
 	find . -type d -name .terraform -prune -exec rm -rf {} +
 
-# tfvars 3-tier layout:
-#   Tier 1 (repo, public): tfvars/common.tfvars
-#   Tier 2 (state bucket): tfvars/<cloud>-common.tfvars      -> $(DIR)/<cloud>-common.tfvars
-#   Tier 3 (state bucket): tfvars/<root-name>/terraform.tfvars -> $(DIR)/terraform.tfvars
-# (root-name: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
+# tfvars 3계층 구조:
+#   1계층 (저장소, 공개): tfvars/common.tfvars
+#   2계층 (state 버킷): tfvars/<cloud>-common.tfvars      -> $(DIR)/<cloud>-common.tfvars
+#   3계층 (state 버킷): tfvars/<root-name>/terraform.tfvars -> $(DIR)/terraform.tfvars
+# (루트 이름: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
 # plan: 범용 읽기 전용 plan. 사용: make plan DIR=<루트> [OUT=파일] [EXTRA=추가옵션]
 # - 버킷에서 tfvars 2개(Tier 2·3)를 받아옴 (SKIP_FETCH=1이면 다운로드 생략, 로컬 파일 사용)
 # - 받아온 tfvars는 종료 시(정상/오류 모두) trap으로 자동 삭제 (SKIP_FETCH=1 시 로컬 파일 보존)

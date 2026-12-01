@@ -12,7 +12,7 @@ output "cloudfront_distribution_domain_name" {
   value       = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_distribution.this[0].domain_name : null
 }
 
-# CloudFront VPC Origin ID
+# CloudFront VPC Origin ID 출력
 output "cloudfront_vpc_origin_id" {
   description = "CloudFront VPC Origin ID"
   value       = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_vpc_origin.alb[0].id : null

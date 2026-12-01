@@ -1,5 +1,5 @@
 # [main.tf] 이 디렉터리의 핵심 리소스 정의
-# ---------- us-east-1 ACM Certificate for CloudFront ----------
+# ---------- CloudFront용 us-east-1 ACM 인증서 ----------
 resource "aws_acm_certificate" "cloudfront" {
   provider = aws.us_east_1
 
@@ -42,7 +42,7 @@ resource "aws_acm_certificate_validation" "cloudfront" {
   validation_record_fqdns = [for record in aws_route53_record.cf_acm_validation : record.fqdn]
 }
 
-# ---------- CloudFront VPC Origin + Distribution ----------
+# ---------- CloudFront VPC Origin + 배포 ----------
 # 내부(internal) ALB를 퍼블릭 노출 없이 CloudFront 오리진으로 연결하는 VPC Origin
 resource "aws_cloudfront_vpc_origin" "alb" {
   count = var.enable_cloudfront && var.internal_alb_arn != "" ? 1 : 0
@@ -84,8 +84,8 @@ resource "aws_cloudfront_distribution" "this" {
       vpc_origin_id = aws_cloudfront_vpc_origin.alb[0].id
     }
 
-    # Origin domain is origin.<domain> (ALB TLS SNI), so the WAS never sees the
-    # viewer host. Inject forwarded headers so redirects target the public domain.
+    # 오리진 도메인이 origin.<domain>(ALB TLS SNI)이라 WAS는 뷰어의
+    # 호스트를 보지 못함. 리다이렉트가 공개 도메인을 향하도록 forwarded 헤더를 주입.
     custom_header {
       name  = "X-Forwarded-Host"
       value = var.domain_name
@@ -109,7 +109,7 @@ resource "aws_cloudfront_distribution" "this" {
     cached_methods         = ["GET", "HEAD"]
     compress               = true
 
-    # Managed CachingDisabled + AllViewerExceptHostHeader for dynamic Spring Boot WAS
+    # 동적 Spring Boot WAS용 관리형 CachingDisabled + AllViewerExceptHostHeader
     cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
     origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
   }
@@ -131,7 +131,7 @@ resource "aws_cloudfront_distribution" "this" {
   })
 }
 
-# ---------- Optional GCP Certificate Manager DNS Authorization CNAME ----------
+# ---------- (선택) GCP Certificate Manager DNS 인증 CNAME ----------
 # (선택) GCP Certificate Manager DNS 인증용 CNAME을 AWS Hosted Zone에 생성
 resource "aws_route53_record" "gcp_cert_dns_auth" {
   count = var.gcp_cert_dns_auth_record_name != "" && var.gcp_cert_dns_auth_record_value != "" ? 1 : 0
@@ -144,7 +144,7 @@ resource "aws_route53_record" "gcp_cert_dns_auth" {
   records         = [var.gcp_cert_dns_auth_record_value]
 }
 
-# ---------- Route 53 Health Check & Failover Records ----------
+# ---------- Route 53 헬스체크 및 페일오버 레코드 ----------
 # Primary(AWS) 엔드포인트 헬스체크 — 실패 시 DNS 페일오버 트리거
 resource "aws_route53_health_check" "primary" {
   count = var.enable_failover_dns ? 1 : 0
@@ -211,7 +211,7 @@ resource "aws_route53_record" "dr_direct" {
   records = [var.secondary_lb_ip]
 }
 
-# ---------- SNS Alert Topics & CloudWatch Alarms ----------
+# ---------- SNS 알림 토픽 및 CloudWatch 알람 ----------
 # 리전 알림 SNS 토픽 (DB·VPN·ALB 알람 공용)
 resource "aws_sns_topic" "alert" {
   name = module.naming.names.sns_alert

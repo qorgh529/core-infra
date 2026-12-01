@@ -117,7 +117,7 @@ module "iam" {
 
 # EKS Pod Identity 역할·연결 모듈 (Phase 2 전용: 클러스터가 있어야 함)
 module "pod_identity" {
-  # Phase 2 only: requires the manually created EKS cluster (data.aws_eks_cluster lookup)
+  # Phase 2 전용: 수동으로 만든 EKS 클러스터가 필요 (data.aws_eks_cluster 조회)
   source = "../../modules/aws/pod-identity"
   count  = var.enable_cluster_resources ? 1 : 0
 

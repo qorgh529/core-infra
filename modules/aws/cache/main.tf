@@ -58,7 +58,6 @@ resource "aws_elasticache_replication_group" "this" {
   })
 }
 
-# Secret metadata entry only (actual endpoint/token populated in console; synced via ESO)
 # 접속 정보 시크릿 껍데기만 생성 — 값은 콘솔 입력 후 ESO로 동기화 (state에 비밀값 미저장)
 resource "aws_secretsmanager_secret" "redis" {
   name        = module.naming.names.aws_secret_redis

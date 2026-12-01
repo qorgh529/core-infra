@@ -11,7 +11,6 @@ locals {
   # 공통 접두사: 예) vetcore-aws-prod
   prefix = "${var.project}-${var.cloud}-${var.env}"
 
-  # Base tags/labels applied at provider level (tier and lifecycle are applied per resource)
   # provider 단위 기본 태그 8개. GCP 라벨 규칙(소문자)에 맞추려 전부 lower() 처리해 AWS·GCP 공용으로 사용
   common_meta = {
     project     = lower(var.project)
@@ -36,7 +35,7 @@ locals {
     }
   }
 
-  # Standard resource names (naming-convention & 2nd mentoring 17-root spec)
+  # 표준 리소스 이름 (명명 규칙 및 2차 멘토링 17개 루트 명세)
   # 표준 리소스 이름 맵. 접두사(local.prefix) 대신 var.project 로 시작하는 항목은
   # 서비스 이름 길이 제한(GCP SA 6~30자 등)이나 경로형 이름(ECR·Secrets Manager) 규칙 때문에 축약한 것
   names = {
@@ -69,7 +68,7 @@ locals {
     ecr_was           = "${var.project}/was"
     ecr_web           = "${var.project}/web"
 
-    # AWS IAM & EKS Pod Identity (EKS is created manually; IAM/Pod Identity managed by Terraform)
+    # AWS IAM 및 EKS Pod Identity (EKS는 수동 생성, IAM/Pod Identity는 Terraform 관리)
     # EKS 클러스터·노드 역할과 컨트롤러(LBC·Karpenter·ESO 등)별 Pod Identity 역할 이름
     eks_cluster             = "${local.prefix}-pri-app-eks"
     eks_cluster_role        = "${local.prefix}-sec-app-role-eks-cluster"
@@ -110,7 +109,7 @@ locals {
     cloudfront     = "${local.prefix}-pub-web-cf"
     cf_vpc_origin  = "${local.prefix}-pub-web-vpcorigin"
 
-    # AWS Observability (CloudWatch Alarms & SNS — managed infra only; Grafana+VM handles Pod/APM)
+    # AWS 관측성 (CloudWatch 알람·SNS — 관리형 인프라 전용, Pod/APM은 Grafana+VM 담당)
     sns_alert          = "${local.prefix}-sec-cmn-sns-alert"
     cw_r53hc           = "${local.prefix}-sec-cmn-cw-r53hc"
     cw_alb_5xx         = "${local.prefix}-sec-web-cw-alb-5xx"
@@ -163,7 +162,7 @@ locals {
     gcp_alert_dms_lag   = "${local.prefix}-sec-db-alert-dms-lag"
     gcp_alert_vpn       = "${local.prefix}-sec-cmn-alert-vpn"
 
-    # GCP Service Accounts & WIF (shortened per 6~30 / 32 char limit)
+    # GCP 서비스 계정 및 WIF
     # SA ID 6~30자, WIF 풀·프로바이더 ID 32자 제한 때문에 zone·tier 토큰을 생략한 축약형
     gcp_sa_gke_node = "${var.project}-${var.env}-gke-node"
     gcp_sa_eso      = "${var.project}-${var.env}-eso"

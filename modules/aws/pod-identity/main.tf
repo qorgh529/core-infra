@@ -8,7 +8,7 @@ data "aws_eks_cluster" "this" {
   name = var.eks_cluster_name
 }
 
-# ---------- Karpenter Node Role Access Entry (EC2_LINUX) ----------
+# ---------- Karpenter 노드 역할 액세스 엔트리 (EC2_LINUX) ----------
 # Karpenter 노드 역할을 EC2_LINUX 액세스 엔트리로 등록 (노드 조인 허용)
 resource "aws_eks_access_entry" "karpenter_node" {
   cluster_name  = data.aws_eks_cluster.this.name
@@ -20,9 +20,9 @@ resource "aws_eks_access_entry" "karpenter_node" {
   })
 }
 
-# ---------- EKS Pod Identity Trust Policy (lbc, karpenter, eso, db_backup, monitoring, fluent_bit) ----------
-# v0.5 monitoring: monitoring = Grafana CloudWatch datasource (read-only), fluent_bit = app pod stdout -> CloudWatch Logs.
-# No keda role: KEDA uses web request / WAS CPU scalers only (no CloudWatch/SQS).
+# ---------- EKS Pod Identity 신뢰 정책 (lbc, karpenter, eso, db_backup, monitoring, fluent_bit) ----------
+# v0.5 모니터링: monitoring = Grafana CloudWatch 데이터소스(읽기 전용), fluent_bit = 앱 Pod stdout -> CloudWatch Logs.
+# keda 역할 없음: KEDA는 웹 요청 / WAS CPU 스케일러만 사용 (CloudWatch/SQS 미사용).
 # pods.eks.amazonaws.com 이 역할을 맡도록 하는 Pod Identity 신뢰 정책
 data "aws_iam_policy_document" "pod_identity_assume" {
   statement {
@@ -62,7 +62,7 @@ resource "aws_eks_pod_identity_association" "this" {
   })
 }
 
-# 1. ESO: read-only access to VetCore Secrets Manager entries
+# 1. ESO: VetCore Secrets Manager 항목 읽기 전용 접근
 # ESO: VetCore 시크릿 읽기 전용 정책
 data "aws_iam_policy_document" "eso" {
   statement {
@@ -80,9 +80,9 @@ resource "aws_iam_role_policy" "eso" {
   policy = data.aws_iam_policy_document.eso.json
 }
 
-# 2. DB backup: no AWS permissions; its credentials federate into GCP WIF (modules/gcp/db) for the DR dump bucket.
+# 2. DB 백업: AWS 권한 없음. 자격 증명은 DR 덤프 버킷 접근을 위해 GCP WIF(modules/gcp/db)로 연동됨.
 
-# 3. Karpenter Controller: EC2 provisioning + interruption queue + PassRole to Karpenter node role
+# 3. Karpenter 컨트롤러: EC2 프로비저닝 + 중단 큐 + Karpenter 노드 역할 PassRole
 # Karpenter 컨트롤러: EC2 프로비저닝·중단 큐·노드 역할 PassRole 정책
 data "aws_iam_policy_document" "karpenter" {
   statement {
@@ -133,7 +133,7 @@ resource "aws_iam_role_policy" "karpenter" {
   policy = data.aws_iam_policy_document.karpenter.json
 }
 
-# 4. AWS Load Balancer Controller (LBC): manages Ingress ALBs and target groups
+# 4. AWS Load Balancer Controller(LBC): Ingress ALB와 타깃 그룹 관리
 # AWS Load Balancer Controller: ALB·타깃그룹 관리 정책
 data "aws_iam_policy_document" "lbc" {
   statement {
@@ -175,7 +175,7 @@ resource "aws_iam_role_policy" "lbc" {
   policy = data.aws_iam_policy_document.lbc.json
 }
 
-# 5. Monitoring (Grafana CloudWatch datasource): read-only metrics/alarms/tags (v0.5 Section 6 #1)
+# 5. 모니터링(Grafana CloudWatch 데이터소스): 메트릭/알람/태그 읽기 전용 (v0.5 6절 #1)
 # Grafana CloudWatch 데이터소스: 메트릭·알람·태그 읽기 전용 정책
 data "aws_iam_policy_document" "monitoring" {
   statement {
@@ -199,7 +199,7 @@ resource "aws_iam_role_policy" "monitoring" {
   policy = data.aws_iam_policy_document.monitoring.json
 }
 
-# 6. Fluent Bit: app pod stdout -> CloudWatch Logs /aws/eks/<cluster>/application* only (v0.5 Section 6 #3)
+# 6. Fluent Bit: 앱 Pod stdout -> CloudWatch Logs /aws/eks/<cluster>/application* 에만 기록 (v0.5 6절 #3)
 # Fluent Bit: 앱 로그 그룹(/aws/eks/<cluster>/application*)에만 쓰기 허용
 data "aws_iam_policy_document" "fluent_bit" {
   statement {

@@ -23,6 +23,6 @@ locals {
 
 # Phase 2 전용: GKE NEG는 컨트롤러 소유라 수동 GKE 생성 + Ingress 배포 후에만 존재
 locals {
-  # Phase 2 only: GKE NEG is controller-owned and exists only after manual GKE creation + Ingress deploy
+  # Phase 2 전용: GKE NEG는 컨트롤러 소유이며 수동 GKE 생성 + Ingress 배포 이후에만 존재
   attach_gke_neg = var.enable_cluster_resources && var.gke_neg_name != ""
 }

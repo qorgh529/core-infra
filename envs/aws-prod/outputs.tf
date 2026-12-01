@@ -259,7 +259,7 @@ output "traffic_cloudfront_distribution_domain_name" {
   value       = module.traffic.cloudfront_distribution_domain_name
 }
 
-# CloudFront VPC Origin ID
+# CloudFront VPC Origin ID 출력
 output "traffic_cloudfront_vpc_origin_id" {
   description = "CloudFront VPC Origin ID"
   value       = module.traffic.cloudfront_vpc_origin_id

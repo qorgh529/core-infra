@@ -10,7 +10,6 @@ data "aws_ec2_managed_prefix_list" "cloudfront" {
   name = "com.amazonaws.global.cloudfront.origin-facing"
 }
 
-# Public Hosted Zone protected against accidental deletion (2nd mentoring feedback)
 # 퍼블릭 Hosted Zone — 실수 삭제 방지(prevent_destroy) 적용
 resource "aws_route53_zone" "this" {
   name    = var.domain_name
@@ -25,7 +24,6 @@ resource "aws_route53_zone" "this" {
   })
 }
 
-# Regional ACM certificate for origin.<domain> (ALB TLS termination)
 # origin.<domain> 리전 ACM 인증서 (ALB TLS 종료용)
 resource "aws_acm_certificate" "origin" {
   domain_name               = local.origin_domain
@@ -65,7 +63,7 @@ resource "aws_acm_certificate_validation" "origin" {
   validation_record_fqdns = [for record in aws_route53_record.origin_acm_validation : record.fqdn]
 }
 
-# ALB Security Group: Stage 4-1 uses CloudFront Prefix List; Stage 19 switches strictly to VPC Origin SG
+# ALB 보안그룹: Stage 4-1은 CloudFront Prefix List 사용, Stage 19에서 VPC Origin SG로만 전환
 # CloudFront 전용 ALB 보안그룹 (단계별로 소스가 바뀜)
 resource "aws_security_group" "alb_cf" {
   name        = module.naming.names.alb_sg_cf
@@ -109,7 +107,6 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_vpc" {
   cidr_ipv4         = data.aws_vpc.this.cidr_block
 }
 
-# Dedicated SG for Route 53 Health Check origin probing (separated from CloudFront SG)
 # Route 53 헬스체크 전용 ALB 보안그룹 (CloudFront SG와 분리해 규칙 충돌 방지)
 resource "aws_security_group" "alb_r53hc" {
   name        = module.naming.names.alb_sg_r53hc

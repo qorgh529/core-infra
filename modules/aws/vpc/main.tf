@@ -162,7 +162,6 @@ resource "aws_route_table_association" "private_db" {
   route_table_id = aws_route_table.private.id
 }
 
-# Virtual Private Gateway owned by vpc root (governance 3.1); VPN connections live in modules/aws/vpn
 # 가상 프라이빗 게이트웨이(VGW) — VPN 연결 자체는 modules/aws/vpn이 생성
 resource "aws_vpn_gateway" "this" {
   vpc_id          = aws_vpc.this.id
@@ -173,7 +172,7 @@ resource "aws_vpn_gateway" "this" {
   })
 }
 
-# ---------- Management EC2 (SSM Session Manager Only, No SSH Port 22) ----------
+# ---------- 관리용 EC2 (SSM Session Manager 전용, SSH 22번 포트 없음) ----------
 # 최신 Amazon Linux 2023 AMI ID를 SSM 공개 파라미터로 조회 (AMI 하드코딩 방지)
 data "aws_ssm_parameter" "al2023_ami" {
   count = var.enable_mgmt_ec2 ? 1 : 0
@@ -276,7 +275,7 @@ resource "aws_instance" "mgmt" {
   })
 }
 
-# ---------- Route 53 Resolver DNS Firewall (DR Fault Injection — NOT attached to VPC by default) ----------
+# ---------- Route 53 Resolver DNS Firewall (DR 장애 주입용 — 기본적으로 VPC에 연결하지 않음) ----------
 # DR 장애 주입 리허설용 차단 도메인 목록
 resource "aws_route53_resolver_firewall_domain_list" "rds_block" {
   name    = "${module.naming.names.dnsfw_rds}-domains"

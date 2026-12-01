@@ -1,5 +1,5 @@
 # [main.tf] 이 디렉터리의 핵심 리소스 정의
-# ---------- GKE Node Service Account ----------
+# ---------- GKE 노드 서비스 계정 ----------
 resource "google_service_account" "gke_node" {
   account_id   = module.naming.names.gcp_sa_gke_node
   display_name = "VetCore GKE Node Service Account"
@@ -15,7 +15,7 @@ resource "google_project_iam_member" "gke_node_roles" {
   member  = "serviceAccount:${google_service_account.gke_node.email}"
 }
 
-# ---------- ESO Service Account (Secret Manager Read) ----------
+# ---------- ESO 서비스 계정 (Secret Manager 읽기) ----------
 # ESO가 Secret Manager를 읽을 때 쓰는 SA
 resource "google_service_account" "eso" {
   account_id   = module.naming.names.gcp_sa_eso
@@ -39,7 +39,7 @@ resource "google_service_account_iam_member" "eso_workload_identity" {
   member             = "serviceAccount:${var.gcp_project_id}.svc.id.goog[${var.eso_k8s_subject}]"
 }
 
-# ---------- Central Grafana Service Account (Cloud Monitoring Viewer) ----------
+# ---------- 중앙 Grafana 서비스 계정 (Cloud Monitoring 조회) ----------
 # 중앙 Grafana의 Cloud Monitoring 조회용 SA
 resource "google_service_account" "grafana" {
   account_id   = module.naming.names.gcp_sa_grafana

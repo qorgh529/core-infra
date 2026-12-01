@@ -1,5 +1,5 @@
-# Common variables example (committed copy: tfvars/common.tfvars — public tags only)
-# Do NOT commit real terraform.tfvars files or secrets.
+# 공통 변수 예시 (커밋된 사본: tfvars/common.tfvars — 공개 태그만 포함)
+# 실제 terraform.tfvars 파일이나 비밀값은 커밋하지 마세요.
 
 project       = "vetcore"
 env           = "prod"

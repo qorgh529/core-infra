@@ -20,7 +20,7 @@ data "google_compute_network" "this" {
   name = var.vpc_name
 }
 
-# ---------- Stage 1: HA VPN Gateway & Cloud Router ----------
+# ---------- 1단계: HA VPN 게이트웨이 및 Cloud Router ----------
 # 1단계: HA VPN 게이트웨이 (인터페이스 IP를 AWS CGW로 전달)
 resource "google_compute_ha_vpn_gateway" "this" {
   name        = module.naming.names.gcp_havpn
@@ -49,7 +49,7 @@ resource "google_compute_router" "vpn" {
   }
 }
 
-# ---------- Stage 2: External Peer Gateway, Tunnels & BGP Peers ----------
+# ---------- 2단계: 외부 피어 게이트웨이, 터널 및 BGP 피어 ----------
 # 2단계(enable_tunnels): AWS 터널 외부 IP를 피어 게이트웨이로 등록
 resource "google_compute_external_vpn_gateway" "aws" {
   count = var.enable_tunnels ? 1 : 0
@@ -109,7 +109,7 @@ resource "google_compute_router_peer" "aws" {
   peer_asn        = var.aws_asn
 }
 
-# ---------- Cloud Monitoring: HA VPN Tunnel State Alert ----------
+# ---------- Cloud Monitoring: HA VPN 터널 상태 알림 ----------
 # HA VPN 터널 다운 알림
 resource "google_monitoring_alert_policy" "vpn_tunnel_down" {
   count = var.enable_tunnels ? 1 : 0

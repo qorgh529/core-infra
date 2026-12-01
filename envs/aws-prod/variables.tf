@@ -1,6 +1,6 @@
 # [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
-# envs/aws-prod root inputs: union of all modules/aws/* inputs that are NOT wired between modules.
-# Values come from the state bucket tfvars (see README); never commit real *.tfvars.
+# envs/aws-prod 루트 입력: 모듈 간에 연결되지 않는 modules/aws/* 입력 전체의 합집합.
+# 값은 state 버킷의 tfvars에서 가져옴(README 참고). 실제 *.tfvars는 절대 커밋 금지.
 
 # 2-Phase 토글: false=클러스터 생성 전 기반 리소스만, true=클러스터 연동 리소스까지
 variable "enable_cluster_resources" {

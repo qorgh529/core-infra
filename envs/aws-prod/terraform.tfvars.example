@@ -1,5 +1,5 @@
-# envs/aws-prod example (real values: s3://<state-bucket>/tfvars/aws-prod/terraform.tfvars). Never commit real tfvars.
-enable_cluster_resources = false # Phase 1 → true after manual EKS creation (Phase 2)
+# envs/aws-prod 예시 (실제 값: s3://<state-bucket>/tfvars/aws-prod/terraform.tfvars). 실제 tfvars는 절대 커밋 금지.
+enable_cluster_resources = false # Phase 1 → 수동 EKS 생성 이후(Phase 2) true
 
 vpc_cidr                 = "10.0.0.0/16"
 public_subnet_cidrs      = ["10.0.0.0/24", "10.0.1.0/24"]
@@ -9,7 +9,7 @@ amazon_side_asn          = 64512
 
 domain_name = "example.com"
 
-# Cross-cloud inputs from envs/gcp-prod outputs (vpn_havpn_if0_ip, ...)
+# envs/gcp-prod 출력값에서 가져오는 크로스 클라우드 입력 (vpn_havpn_if0_ip 등)
 gcp_asn                 = 65515
 gcp_havpn_interface_ips = ["203.0.113.10"]
 tunnel_inside_cidrs     = ["169.254.10.0/30", "169.254.11.0/30"]

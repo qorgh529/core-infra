@@ -23,7 +23,7 @@ locals {
   }
 }
 
-# Immutable image tags enforced per governance 1.2 (SHA tags only, no latest)
+# governance 1.2에 따라 이미지 태그 불변 강제 (SHA 태그만, latest 금지)
 # 컴포넌트별(was, web) ECR 저장소 — 태그 불변(IMMUTABLE), 푸시 시 스캔
 resource "aws_ecr_repository" "this" {
   for_each = local.repositories
@@ -97,7 +97,7 @@ data "aws_iam_policy_document" "ci_push_assume" {
       values = [
         "repo:${var.github_org}/${var.app_repo_name}:ref:refs/heads/main",
         "repo:${var.github_org}/${var.app_repo_name}:environment:prod",
-        # Repos with GitHub immutable OIDC subjects: repo:<org>@<id>/<repo>@<id>:...
+        # GitHub 불변 OIDC subject를 쓰는 저장소: repo:<org>@<id>/<repo>@<id>:...
         "repo:${var.github_org}@*/${var.app_repo_name}@*:ref:refs/heads/main",
         "repo:${var.github_org}@*/${var.app_repo_name}@*:environment:prod",
       ]

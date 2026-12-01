@@ -1,5 +1,5 @@
 # [main.tf] 이 디렉터리의 핵심 리소스 정의
-# ---------- EKS Cluster IAM Role ----------
+# ---------- EKS 클러스터 IAM 역할 ----------
 data "aws_iam_policy_document" "eks_cluster_assume" {
   statement {
     effect  = "Allow"
@@ -28,7 +28,7 @@ resource "aws_iam_role_policy_attachment" "eks_cluster_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
-# ---------- EKS Managed Node Group IAM Role ----------
+# ---------- EKS 관리형 노드 그룹 IAM 역할 ----------
 # EC2(노드)가 역할을 맡도록 하는 신뢰 정책 (MNG·Karpenter 노드 공용)
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
@@ -60,7 +60,7 @@ resource "aws_iam_role_policy_attachment" "eks_node_policies" {
   policy_arn = each.value
 }
 
-# ---------- Karpenter Node IAM Role & Instance Profile ----------
+# ---------- Karpenter 노드 IAM 역할 및 인스턴스 프로파일 ----------
 # Karpenter가 띄우는 EC2 노드용 IAM 역할
 resource "aws_iam_role" "karpenter_node" {
   name               = module.naming.names.karpenter_node_role
@@ -89,7 +89,7 @@ resource "aws_iam_instance_profile" "karpenter_node" {
   })
 }
 
-# ---------- Karpenter Interruption SQS Queue & EventBridge Rules ----------
+# ---------- Karpenter 중단 처리 SQS 큐 및 EventBridge 규칙 ----------
 # Spot 중단·리밸런스 이벤트를 Karpenter가 받는 SQS 큐
 resource "aws_sqs_queue" "karpenter_interruption" {
   name                      = module.naming.names.karpenter_sqs

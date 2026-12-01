@@ -27,8 +27,8 @@ data "google_compute_network" "this" {
   name = var.vpc_name
 }
 
-# Empty Cloud SQL MySQL 8.4 standby instance for DMS continuous replication (governance 3.1).
-# Note: Once DMS demotes this instance into a replica, do not re-apply this root while replicating.
+# DMS 연속 복제용 빈 Cloud SQL MySQL 8.4 대기 인스턴스 (governance 3.1).
+# 참고: DMS가 이 인스턴스를 복제본으로 강등한 뒤에는 복제 중 이 루트를 재apply하지 말 것.
 # DR 대기(Pilot Light) Cloud SQL MySQL 8.4 — DMS 복제 대상, 복제 중 재apply 금지
 resource "google_sql_database_instance" "this" {
   name                = module.naming.names.gcp_sql_mysql
@@ -49,15 +49,15 @@ resource "google_sql_database_instance" "this" {
       allocated_ip_range = var.psa_range_name
     }
 
-    # Disabled prior to DMS demotion; restore backup/PITR settings post-promotion per runbook (governance 2.3)
+    # DMS 강등 전에는 비활성화, 승격 후 런북에 따라 백업/PITR 설정 복원 (governance 2.3)
     backup_configuration {
       enabled = false
     }
   }
 }
 
-# DR failback dump bucket: Cloud SQL dump -> GCS -> AWS RDS restore (EKS mysqldump CronJob / restore Job).
-# prevent_destroy keeps backups even when this root is destroyed to save cost.
+# DR 페일백 덤프 버킷: Cloud SQL 덤프 -> GCS -> AWS RDS 복원 (EKS mysqldump CronJob / 복원 Job).
+# prevent_destroy로 비용 절감을 위해 이 루트를 destroy해도 백업은 유지.
 # DR 페일백용 DB 덤프 버킷 (prevent_destroy, 버전관리·수명주기 규칙)
 resource "google_storage_bucket" "dump" {
   name                        = local.dump_bucket_name
@@ -96,7 +96,7 @@ resource "google_storage_bucket" "dump" {
   }
 }
 
-# ---------- DR Backup: AWS EKS -> GCS via Workload Identity Federation (no JSON keys) ----------
+# ---------- DR 백업: AWS EKS -> GCS, Workload Identity Federation 사용 (JSON 키 없음) ----------
 # AWS EKS 덤프/복원 Job이 WIF로 가장할 GCP 서비스 계정
 resource "google_service_account" "dr_backup" {
   account_id   = "${var.project}-dr-dbbackup"
@@ -146,7 +146,7 @@ resource "google_service_account_iam_member" "dr_backup_wif" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.aws_backup[0].name}/attribute.aws_role/${local.eks_backup_assumed_role}"
 }
 
-# Secret Manager shells for ESO (write credentials are populated only upon DR promotion per governance 2.2)
+# ESO용 Secret Manager 껍데기 (쓰기 자격 증명은 governance 2.2에 따라 DR 승격 시에만 입력)
 # 앱 DB 계정 시크릿 껍데기 (값은 DR 승격 시 입력)
 resource "google_secret_manager_secret" "db_app" {
   secret_id = module.naming.names.gcp_secret_db_app
@@ -177,7 +177,7 @@ resource "google_secret_manager_secret" "monitoring_grafana" {
   }
 }
 
-# ---------- Optional DMS Source Profile & Continuous Migration Job ----------
+# ---------- (선택) DMS 소스 프로파일 및 연속 마이그레이션 Job ----------
 # (enable_dms) DMS 소스 프로파일: VPN 경유 AWS RDS
 resource "google_database_migration_service_connection_profile" "rds_source" {
   count = var.enable_dms ? 1 : 0
@@ -230,7 +230,7 @@ resource "google_database_migration_service_migration_job" "this" {
   }
 }
 
-# ---------- Cloud Monitoring: DMS Replication Lag Alert ----------
+# ---------- Cloud Monitoring: DMS 복제 지연 알림 ----------
 # DMS 복제 지연(seconds_behind_master) 임계치 초과 알림
 resource "google_monitoring_alert_policy" "dms_replication_lag" {
   display_name          = module.naming.names.gcp_alert_dms_lag

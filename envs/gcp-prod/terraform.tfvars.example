@@ -1,5 +1,5 @@
-# envs/gcp-prod example (real values: gs://<state-bucket>/tfvars/gcp-prod/terraform.tfvars). Never commit real tfvars.
-enable_cluster_resources = false # Phase 1 → true after manual GKE creation + Ingress NEG (Phase 2)
+# envs/gcp-prod 예시 (실제 값: gs://<state-bucket>/tfvars/gcp-prod/terraform.tfvars). 실제 tfvars는 절대 커밋 금지.
+enable_cluster_resources = false # Phase 1 → 수동 GKE 생성 + Ingress NEG 이후(Phase 2) true
 
 gcp_project_id    = "example-project"
 app_subnet_cidr   = "10.20.0.0/20"
@@ -10,6 +10,6 @@ gcp_asn           = 65515
 aws_asn           = 64512
 wif_pool_name     = "projects/000000000000/locations/global/workloadIdentityPools/vetcore-prod-wif-pool"
 
-# Stage 2 VPN (after envs/aws-prod outputs tunnel addresses; PSKs via TF_VAR_aws_tunnel_psks)
+# 2단계 VPN (envs/aws-prod가 터널 주소를 출력한 뒤 사용, PSK는 TF_VAR_aws_tunnel_psks로 전달)
 enable_tunnels = false
 gke_neg_name   = ""

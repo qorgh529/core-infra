@@ -6,7 +6,6 @@ resource "google_compute_global_address" "lb" {
   description = "Owner: ${var.owner}. External LB static IP for DR notice/failover."
 }
 
-# Exposed only through External LB Backend Bucket with Cloud CDN (governance 2.2)
 # DR 점검/공지 정적 페이지 버킷 (외부 LB 백엔드 버킷으로만 노출)
 resource "google_storage_bucket" "notice" {
   name                        = local.notice_bucket_name
@@ -28,7 +27,7 @@ resource "google_compute_backend_bucket" "notice" {
   enable_cdn  = true
 }
 
-# ---------- GKE NEG Data Lookup & App Backend Service (controller-owned NEG is read-only) ----------
+# ---------- GKE NEG 데이터 조회 및 앱 백엔드 서비스 (컨트롤러 소유 NEG는 읽기 전용) ----------
 # (Phase 2) GKE 컨트롤러가 만든 NEG 조회 — Terraform이 생성하지 않음
 data "google_compute_network_endpoint_group" "web" {
   count = local.attach_gke_neg ? 1 : 0
@@ -67,7 +66,6 @@ resource "google_compute_backend_service" "app" {
   }
 }
 
-# URL Map defaults to notice bucket; ignore_changes on default_service allows manual DR cutover without drift conflict
 # URL Map: 기본은 공지 버킷, default_service 변경은 ignore_changes로 수동 전환 허용
 resource "google_compute_url_map" "this" {
   name            = module.naming.names.gcp_lb_url_map
@@ -79,7 +77,7 @@ resource "google_compute_url_map" "this" {
   }
 }
 
-# ---------- Certificate Manager (Optional HTTPS) ----------
+# ---------- Certificate Manager (선택적 HTTPS) ----------
 # (enable_https_cert) Certificate Manager DNS 인증 — CNAME은 AWS Route 53에 생성
 resource "google_certificate_manager_dns_authorization" "this" {
   count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
@@ -135,7 +133,7 @@ resource "google_certificate_manager_certificate_map_entry" "dr" {
   labels       = module.naming.tier_tags["web"]
 }
 
-# ---------- External LB Proxies & Global Forwarding Rules ----------
+# ---------- 외부 LB 프록시 및 글로벌 전달 규칙 ----------
 # 외부 LB HTTP 프록시
 resource "google_compute_target_http_proxy" "this" {
   name        = module.naming.names.gcp_lb_http_proxy
@@ -179,7 +177,7 @@ resource "google_compute_global_forwarding_rule" "https" {
   labels                = module.naming.tier_tags["web"]
 }
 
-# ---------- Cloud Monitoring: Notification Channels & DR Notice Uptime Check ----------
+# ---------- Cloud Monitoring: 알림 채널 및 DR 공지 업타임 체크 ----------
 # 알림 이메일 채널 (db·vpn 모듈 알림에도 재사용)
 resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.alert_email_addresses)

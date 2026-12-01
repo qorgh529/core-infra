@@ -1,4 +1,4 @@
-# Example values only. Do not commit real GCP project IDs.
+# 예시 값일 뿐입니다. 실제 GCP 프로젝트 ID는 커밋하지 마세요.
 gcp_project_id      = "vetcore-dr-example-000000"
 gcp_region          = "asia-northeast3"
 state_bucket_suffix = ""
