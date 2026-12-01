@@ -28,7 +28,6 @@ VetCore의 GCP는 **Pilot Light DR(standby)** 사이트입니다. 이 루트는 
 | `providers.tf` | `google` 프로바이더 + `default_labels` |
 | `common_variables.tf` | 모든 루트·모듈 공통 변수 7개 (해시 동일 유지) |
 | `variables.tf` | 이 루트 전용 입력 5개 (`gcp_project_id` 필수) |
-| `locals.tf` | `root_name = "gcp/bootstrap"` |
 | `main.tf` | naming 모듈 + API/GCS/WIF/SA 리소스 전부 |
 | `outputs.tf` | state 버킷명, WIF 풀/공급자 이름, CI plan SA 이메일 |
 
@@ -62,9 +61,6 @@ VetCore의 GCP는 **Pilot Light DR(standby)** 사이트입니다. 이 루트는 
 | `state_bucket_suffix` | `""` | GCS 버킷명 전역 충돌 시 접미사 |
 | `github_org` | `bespin-CORE` | WIF `attribute_condition` 대상 조직 |
 | `infra_repo_name` | `infra` | 읽기 전용 plan 허용 레포 |
-
-### `locals.tf`
-- **내용:** `root_name = "gcp/bootstrap"`. naming 모듈은 `main.tf`에 위치.
 
 ### `main.tf`
 1. **`module "naming"`** (`cloud="gcp"`, `dr_role="standby"`): `names.tfstate_gcs`, `names.gcp_wif_pool`, `names.gcp_wif_github`, `names.gcp_sa_ci_plan`, `tier_tags["cmn"]`, `default_labels`.

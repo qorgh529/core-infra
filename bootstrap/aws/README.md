@@ -23,21 +23,20 @@ VetCore 멀티클라우드(AWS Primary / GCP Pilot Light DR) 인프라에서 **A
 
 | 파일 | 한 줄 요약 |
 |---|---|
-| `versions.tf` | Terraform `>= 1.11`, `hashicorp/aws ~> 5.80` 고정 |
+| `versions.tf` | Terraform `>= 1.11`, `hashicorp/aws ~> 6.9` 고정 (lock 6.74.0) |
 | `backend.tf` | `backend "s3"` partial 설정 (key/region/encrypt/`use_lockfile`) |
 | `providers.tf` | `aws` 프로바이더 + `default_tags` |
 | `common_variables.tf` | 모든 루트·모듈 공통 변수 7개 (해시 동일 유지) |
 | `variables.tf` | 이 루트 전용 입력 5개 |
-| `locals.tf` | `root_name = "aws/bootstrap"` |
 | `main.tf` | naming 모듈 + KMS/S3/OIDC/IAM 리소스 전부 |
 | `outputs.tf` | state 버킷명, KMS ARN, OIDC 공급자 ARN, CI plan 역할 ARN |
 
 > 같은 폴더의 `terraform.tfvars.example`은 `.tf`가 아니며, 값 예시(`aws_region`, `state_bucket_suffix`, `github_org`, `infra_repo_name`)만 담습니다. 실제 `terraform.tfvars`는 커밋 금지.
 
 ### `versions.tf`
-- **내용:** `required_version = ">= 1.11"`, `aws ~> 5.80`.
-- **역할:** 팀원·CI가 같은 Terraform/프로바이더 메이저 버전을 쓰게 강제.
-- **왜:** S3 backend의 `use_lockfile`(S3 네이티브 잠금, DynamoDB 불필요)은 Terraform 1.10+ 기능이며, 팀 표준을 1.11 이상으로 맞췄습니다. AWS 프로바이더 6.x 메이저 변경을 막기 위해 `~> 5.80`으로 고정.
+- **내용:** `required_version = ">= 1.11"`, `aws ~> 6.9` (`.terraform.lock.hcl` 6.74.0, linux_amd64 해시).
+- **역할:** 팀원·CI가 같은 Terraform/프로바이더 버전을 쓰게 강제.
+- **왜:** S3 backend `use_lockfile`은 1.10+ 기능이고 팀 표준은 1.11 이상. AWS 프로바이더는 VPC 모듈의 6.x 전용 속성 때문에 `~> 6.9`.
 
 ### `backend.tf`
 - **내용:** `backend "s3"` { `key = "bootstrap/aws/terraform.tfstate"`, `region = "ap-northeast-2"`, `encrypt = true`, `use_lockfile = true` }. **`bucket`은 비워 둠.**
@@ -67,13 +66,9 @@ VetCore 멀티클라우드(AWS Primary / GCP Pilot Light DR) 인프라에서 **A
 
 - **왜:** 조직/레포를 변수로 빼서 포크·이관 시 코드 수정 없이 tfvars만 바꾸도록 함.
 
-### `locals.tf`
-- **내용:** `root_name = "aws/bootstrap"` 한 줄.
-- **역할:** 루트 식별용 상수(로그·향후 태그 확장용). naming 모듈 호출은 `main.tf`에 둠(파일 주석 참고).
-
 ### `main.tf`
 1. **`module "naming"`** (`../../modules/naming`, `cloud="aws"`, `dr_role="primary"`): `names.tfstate_s3`, `names.tfstate_kms_alias`, `names.ci_plan_role`, `prefix`, `tier_tags["cmn"]`, `default_tags` 제공.
-2. **`locals.state_bucket_name`**: suffix가 있으면 `<기본명>-<suffix>`.
+2. **`locals`**: `state_bucket_name`(suffix가 있으면 `<기본명>-<suffix>`), `resource_tags`(`tier_tags["cmn"]`).
 3. **KMS:** `aws_kms_key.tfstate`(삭제 대기 30일, 키 자동 교체, **`prevent_destroy = true`**) + `aws_kms_alias.tfstate`.
 4. **S3 state 버킷:** `aws_s3_bucket.tfstate`(`force_destroy = false`, **`prevent_destroy = true`**), 버전 관리 Enabled, SSE-KMS(`bucket_key_enabled`로 KMS 호출 비용 절감), 퍼블릭 액세스 4종 전부 차단, 버킷 정책으로 `aws:SecureTransport = false` 요청 **Deny(TLS 강제)**.
 5. **GitHub OIDC:** `aws_iam_openid_connect_provider.github`(`token.actions.githubusercontent.com`, audience `sts.amazonaws.com`) — **장기 IAM 액세스 키 없이** CI 인증.
