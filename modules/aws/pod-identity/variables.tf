@@ -1,46 +1,108 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
+# =============================================================================
+# modules/aws/pod-identity/variables.tf — 입력 변수
+# 다른 모듈에서 받는 값(클러스터, Karpenter 노드 역할·큐) + Karpenter 네임스페이스, ESO 시크릿 범위
+# 공통 변수 11개는 common_variables.tf
+# =============================================================================
 
-# AWS 리전
-variable "aws_region" {
-  description = "AWS region"
+# -----------------------------------------------------------------------------
+# 다른 모듈에서 받는 값
+# -----------------------------------------------------------------------------
+variable "cluster_name" {
+  description = "module.eks.cluster_name (eks-pod-identity-agent 애드온 생성 후 전달됨)"
   type        = string
-  default     = "ap-northeast-2"
 }
 
-# 수동 생성한 EKS 클러스터 이름 (data source로 조회)
-variable "eks_cluster_name" {
-  description = "Manually created EKS cluster name (looked up via data source)"
+variable "cluster_arn" {
+  description = "module.eks.cluster_arn (Karpenter eks:DescribeCluster 대상)"
   type        = string
-  default     = "vetcore-aws-prod-pri-app-eks"
 }
 
-# Pod Identity 역할 키 → namespace:serviceaccount 매핑
-variable "pod_identity_service_accounts" {
-  description = "Map of Pod Identity role key to Kubernetes namespace:serviceaccount"
-  type        = map(string)
-  default = {
-    lbc        = "kube-system:aws-load-balancer-controller"
-    karpenter  = "kube-system:karpenter"
-    eso        = "external-secrets:external-secrets"
-    db_backup  = "vetcore:db-backup"
-    monitoring = "monitoring:grafana"
-    fluent_bit = "monitoring:fluent-bit"
-  }
-
-  validation {
-    condition     = alltrue([for k in ["lbc", "karpenter", "eso", "db_backup", "monitoring", "fluent_bit"] : contains(keys(var.pod_identity_service_accounts), k) && length(split(":", lookup(var.pod_identity_service_accounts, k, ""))) == 2])
-    error_message = "pod_identity_service_accounts must define lbc, karpenter, eso, db_backup, monitoring, fluent_bit as namespace:serviceaccount."
-  }
-}
-
-# Karpenter 노드 역할 ARN (module.iam에서 배선)
 variable "karpenter_node_role_arn" {
-  description = "Karpenter node IAM role ARN (wired from module.iam.karpenter_node_role_arn)"
+  description = "module.iam.karpenter_node_role_arn (Karpenter iam:PassRole 대상)"
   type        = string
 }
 
-# Karpenter 중단 SQS ARN (module.iam에서 배선)
 variable "karpenter_interruption_queue_arn" {
-  description = "Karpenter interruption SQS queue ARN (wired from module.iam.karpenter_interruption_queue_arn)"
+  description = "module.eks.karpenter_interruption_queue_arn"
   type        = string
+}
+
+variable "application_log_group_arn" {
+  description = "module.eks.application_log_group_arn (fluent_bit 쓰기 대상)"
+  type        = string
+}
+
+# -----------------------------------------------------------------------------
+# 설정 — namespace / service account 는 gitops Helm values 와 정확히 같아야 함
+# -----------------------------------------------------------------------------
+variable "lbc_namespace" {
+  type    = string
+  default = "kube-system"
+}
+
+variable "lbc_service_account" {
+  type    = string
+  default = "aws-load-balancer-controller"
+}
+
+variable "karpenter_namespace" {
+  description = "Karpenter Helm 설치 네임스페이스 (gitops platform/aws/karpenter와 같게)"
+  type        = string
+  default     = "kube-system"
+}
+
+variable "karpenter_service_account" {
+  type    = string
+  default = "karpenter"
+}
+
+variable "eso_namespace" {
+  type    = string
+  default = "external-secrets"
+}
+
+variable "eso_service_account" {
+  type    = string
+  default = "external-secrets"
+}
+
+variable "db_backup_namespace" {
+  description = "DB 덤프·복원 CronJob 네임스페이스"
+  type        = string
+  default     = "vetcore-prod"
+}
+
+variable "db_backup_service_account" {
+  type    = string
+  default = "vetcore-db-backup"
+}
+
+variable "monitoring_namespace" {
+  description = "Grafana 네임스페이스 (kube-prometheus-stack)"
+  type        = string
+  default     = "monitoring"
+}
+
+variable "monitoring_service_account" {
+  description = "Grafana SA (gitops grafana.serviceAccount.name 과 같게)"
+  type        = string
+  default     = "kube-prometheus-stack-grafana"
+}
+
+variable "eso_secret_prefixes" {
+  description = "ESO가 읽을 Secrets Manager 이름 패턴"
+  type        = list(string)
+  default     = ["vetcore/prod/*"]
+}
+
+variable "fluent_bit_namespace" {
+  description = "Fluent Bit 설치 네임스페이스 (gitops aws-for-fluent-bit 와 같게)"
+  type        = string
+  default     = "monitoring"
+}
+
+variable "fluent_bit_service_account" {
+  description = "Fluent Bit ServiceAccount 이름"
+  type        = string
+  default     = "aws-for-fluent-bit"
 }

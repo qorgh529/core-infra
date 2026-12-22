@@ -1,17 +1,33 @@
-# [main.tf] 이 디렉터리의 핵심 리소스 정의
+# =============================================================================
+# modules/gcp/traffic/main.tf — GCP 외부 HTTPS LB · 공지 버킷 · Certificate Manager
+# - Phase 1 (enable_app_backend = false): 전역 IP, 공지 버킷, DNS 인증/인증서, LB(기본=공지)
+#   → 이 단계에서 lb_ip_address 와 cert_dns_auth_records 를 ① 파트(Route 53)에 전달 가능
+# - Phase 2 (enable_app_backend = true): GKE vetcore-web NEG + 헬스체크 + 백엔드 서비스 연결
+# - DR 전환 완료 시 serve_app = true 로 변경하면 기본 경로가 공지 → WEB NEG 로 전환됨
+# =============================================================================
 
-# DR 외부 LB 고정 IP (AWS Route 53 SECONDARY 레코드가 가리킴)
+# -----------------------------------------------------------------------------
+# 1. 전역 고정 IP (Route 53 Secondary 레코드 대상)
+# -----------------------------------------------------------------------------
+
 resource "google_compute_global_address" "lb" {
-  name        = module.naming.names.gcp_lb_ip
-  description = "Owner: ${var.owner}. External LB static IP for DR notice/failover."
+  project = var.gcp_project_id
+  name    = local.n.gcp_lb_ip
+  labels  = local.labels
 }
 
-# DR 점검/공지 정적 페이지 버킷 (외부 LB 백엔드 버킷으로만 노출)
+# -----------------------------------------------------------------------------
+# 2. 정적 공지 페이지 (GCS 버킷 + Backend Bucket)
+# -----------------------------------------------------------------------------
+
 resource "google_storage_bucket" "notice" {
-  name                        = local.notice_bucket_name
-  location                    = var.gcp_region
+  project                     = var.gcp_project_id
+  name                        = local.n.gcp_notice_bucket
+  location                    = var.notice_bucket_location
   uniform_bucket_level_access = true
-  labels                      = module.naming.tier_tags["web"]
+  public_access_prevention    = "inherited"
+  force_destroy               = var.notice_force_destroy
+  labels                      = local.labels
 
   website {
     main_page_suffix = "index.html"
@@ -19,225 +35,263 @@ resource "google_storage_bucket" "notice" {
   }
 }
 
-# 공지 버킷 백엔드 (Cloud CDN 활성)
+resource "google_storage_bucket_iam_member" "notice_public" {
+  bucket = google_storage_bucket.notice.name
+  role   = "roles/storage.objectViewer"
+  member = "allUsers"
+}
+
+resource "google_storage_bucket_object" "notice_index" {
+  bucket        = google_storage_bucket.notice.name
+  name          = "index.html"
+  source        = "${path.module}/notice/index.html"
+  content_type  = "text/html; charset=utf-8"
+  cache_control = var.notice_cache_control
+}
+
+# 429 대기 페이지 (공지와 같은 디자인). Cloud Armor 요청 수 제한에 걸리면 URL map 오류 응답 정책이 이 파일을 보여 줌
+resource "google_storage_bucket_object" "notice_busy" {
+  bucket        = google_storage_bucket.notice.name
+  name          = "busy.html"
+  source        = "${path.module}/notice/busy.html"
+  content_type  = "text/html; charset=utf-8"
+  cache_control = var.notice_cache_control
+}
+
 resource "google_compute_backend_bucket" "notice" {
-  name        = module.naming.names.gcp_notice_backend
-  description = "Owner: ${var.owner}. DR maintenance/notice static page backend (Cloud CDN enabled)."
+  project     = var.gcp_project_id
+  name        = local.n.gcp_notice_backend
   bucket_name = google_storage_bucket.notice.name
-  enable_cdn  = true
+  enable_cdn  = var.enable_notice_cdn
 }
 
-# ---------- GKE NEG 데이터 조회 및 앱 백엔드 서비스 (컨트롤러 소유 NEG는 읽기 전용) ----------
-# (Phase 2) GKE 컨트롤러가 만든 NEG 조회 — Terraform이 생성하지 않음
-data "google_compute_network_endpoint_group" "web" {
-  count = local.attach_gke_neg ? 1 : 0
+# -----------------------------------------------------------------------------
+# 3. Certificate Manager (DNS 인증 + Google-managed SSL 인증서 + Certificate Map)
+# -----------------------------------------------------------------------------
 
-  name = var.gke_neg_name
-  zone = var.gcp_zone
-}
+resource "google_certificate_manager_dns_authorization" "this" {
+  for_each = local.cert_domain_map
 
-# GKE WEB NEG용 HTTP 헬스체크
-resource "google_compute_health_check" "app" {
-  count = local.attach_gke_neg ? 1 : 0
-
-  name        = module.naming.names.gcp_lb_hc_app
-  description = "Owner: ${var.owner}. HTTP health check for GKE WEB NEG."
-
-  http_health_check {
-    port         = 80
-    request_path = "/healthz"
-  }
-}
-
-# GKE 앱 백엔드 서비스 (DR 승격 시 URL Map을 수동 전환)
-resource "google_compute_backend_service" "app" {
-  count = local.attach_gke_neg ? 1 : 0
-
-  name                  = module.naming.names.gcp_lb_bs_app
-  description           = "Owner: ${var.owner}. GKE DR application backend service (switched manually on DR promotion)."
-  protocol              = "HTTP"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  health_checks         = [google_compute_health_check.app[0].id]
-
-  backend {
-    group                 = data.google_compute_network_endpoint_group.web[0].id
-    balancing_mode        = "RATE"
-    max_rate_per_endpoint = 100
-  }
-}
-
-# URL Map: 기본은 공지 버킷, default_service 변경은 ignore_changes로 수동 전환 허용
-resource "google_compute_url_map" "this" {
-  name            = module.naming.names.gcp_lb_url_map
-  description     = "Owner: ${var.owner}. Defaults to notice bucket; switched to GKE backend only after DR promotion approval."
-  default_service = google_compute_backend_bucket.notice.id
+  project = var.gcp_project_id
+  name    = local.cert_dnsauth_names[each.key]
+  domain  = each.value
+  labels  = local.labels
 
   lifecycle {
-    ignore_changes = [default_service]
-  }
-}
-
-# ---------- Certificate Manager (선택적 HTTPS) ----------
-# (enable_https_cert) Certificate Manager DNS 인증 — CNAME은 AWS Route 53에 생성
-resource "google_certificate_manager_dns_authorization" "this" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name        = module.naming.names.gcp_cert_dnsauth
-  description = "Owner: ${var.owner}. DNS authorization for GCP DR external LB."
-  domain      = var.domain_name
-  labels      = module.naming.tier_tags["web"]
-}
-
-# (enable_https_cert) DR 도메인용 관리형 TLS 인증서
-resource "google_certificate_manager_certificate" "this" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name        = module.naming.names.gcp_cert
-  description = "Owner: ${var.owner}. Managed TLS certificate for DR domain."
-  labels      = module.naming.tier_tags["web"]
-
-  managed {
-    domains            = [var.domain_name, "dr.${var.domain_name}"]
-    dns_authorizations = [google_certificate_manager_dns_authorization.this[0].id]
-  }
-}
-
-# HTTPS 프록시가 참조할 인증서 맵
-resource "google_certificate_manager_certificate_map" "this" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name        = module.naming.names.gcp_cert_map
-  description = "Owner: ${var.owner}. Certificate map for External LB HTTPS proxy."
-  labels      = module.naming.tier_tags["web"]
-}
-
-# 루트 도메인용 인증서 맵 엔트리
-resource "google_certificate_manager_certificate_map_entry" "primary" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name         = "${module.naming.names.gcp_cert_map}-primary"
-  map          = google_certificate_manager_certificate_map.this[0].name
-  certificates = [google_certificate_manager_certificate.this[0].id]
-  hostname     = var.domain_name
-  labels       = module.naming.tier_tags["web"]
-}
-
-# DR 서브도메인용 인증서 맵 엔트리
-resource "google_certificate_manager_certificate_map_entry" "dr" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name         = "${module.naming.names.gcp_cert_map}-dr"
-  map          = google_certificate_manager_certificate_map.this[0].name
-  certificates = [google_certificate_manager_certificate.this[0].id]
-  hostname     = "dr.${var.domain_name}"
-  labels       = module.naming.tier_tags["web"]
-}
-
-# ---------- 외부 LB 프록시 및 글로벌 전달 규칙 ----------
-# 외부 LB HTTP 프록시
-resource "google_compute_target_http_proxy" "this" {
-  name        = module.naming.names.gcp_lb_http_proxy
-  description = "Owner: ${var.owner}. External LB HTTP proxy."
-  url_map     = google_compute_url_map.this.id
-}
-
-# 80 포트 글로벌 포워딩 규칙 (고정 IP 사용)
-resource "google_compute_global_forwarding_rule" "http" {
-  name                  = module.naming.names.gcp_lb_fr80
-  description           = "Owner: ${var.owner}. Global HTTP forwarding rule (port 80)."
-  ip_address            = google_compute_global_address.lb.address
-  ip_protocol           = "TCP"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  port_range            = "80"
-  target                = google_compute_target_http_proxy.this.id
-  labels                = module.naming.tier_tags["web"]
-}
-
-# (enable_https_cert) 외부 LB HTTPS 프록시
-resource "google_compute_target_https_proxy" "this" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name            = module.naming.names.gcp_lb_https_proxy
-  description     = "Owner: ${var.owner}. External LB HTTPS proxy using Certificate Manager."
-  url_map         = google_compute_url_map.this.id
-  certificate_map = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.this[0].id}"
-}
-
-# (enable_https_cert) 443 포트 글로벌 포워딩 규칙
-resource "google_compute_global_forwarding_rule" "https" {
-  count = var.enable_https_cert && var.domain_name != "" ? 1 : 0
-
-  name                  = module.naming.names.gcp_lb_fr443
-  description           = "Owner: ${var.owner}. Global HTTPS forwarding rule (port 443)."
-  ip_address            = google_compute_global_address.lb.address
-  ip_protocol           = "TCP"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  port_range            = "443"
-  target                = google_compute_target_https_proxy.this[0].id
-  labels                = module.naming.tier_tags["web"]
-}
-
-# ---------- Cloud Monitoring: 알림 채널 및 DR 공지 업타임 체크 ----------
-# 알림 이메일 채널 (db·vpn 모듈 알림에도 재사용)
-resource "google_monitoring_notification_channel" "email" {
-  for_each = toset(var.alert_email_addresses)
-
-  display_name = "${module.naming.prefix}-sec-cmn-notify-${replace(each.value, "/[^a-zA-Z0-9-]/", "-")}"
-  type         = "email"
-
-  labels = {
-    email_address = each.value
-  }
-}
-
-# (선택) DR 공지 페이지 업타임 체크
-resource "google_monitoring_uptime_check_config" "dr_notice" {
-  count = var.enable_uptime_check && var.uptime_check_host != "" ? 1 : 0
-
-  display_name = module.naming.names.gcp_uptime_dr
-  timeout      = "10s"
-  period       = "60s"
-
-  http_check {
-    path         = var.uptime_check_path
-    port         = 443
-    use_ssl      = true
-    validate_ssl = true
-  }
-
-  monitored_resource {
-    type = "uptime_url"
-    labels = {
-      project_id = var.gcp_project_id
-      host       = var.uptime_check_host
+    # project(최대 16자)와 san_prefixes 길이 조합에 따라 이름이 길어질 수 있어 plan 단계에서 차단
+    precondition {
+      condition     = length(local.cert_dnsauth_names[each.key]) <= local.cert_name_max_length
+      error_message = "DNS 인증 이름 ${local.cert_dnsauth_names[each.key]} 이 ${local.cert_name_max_length}자를 넘습니다. san_prefixes 접두사를 줄이세요."
     }
   }
 }
 
-# (선택) 업타임 체크 실패 알림 정책
-resource "google_monitoring_alert_policy" "dr_notice_uptime" {
-  count = var.enable_uptime_check && var.uptime_check_host != "" ? 1 : 0
+resource "google_certificate_manager_certificate" "this" {
+  project = var.gcp_project_id
+  name    = local.n.gcp_cert
+  labels  = local.labels
 
-  display_name          = module.naming.names.gcp_alert_uptime_dr
-  combiner              = "OR"
-  notification_channels = [for ch in google_monitoring_notification_channel.email : ch.id]
-  user_labels           = module.naming.tier_tags["web"]
+  managed {
+    domains            = local.cert_domains
+    dns_authorizations = [for auth in google_certificate_manager_dns_authorization.this : auth.id]
+  }
+}
 
-  conditions {
-    display_name = "DR notice page uptime check failed"
+resource "google_certificate_manager_certificate_map" "this" {
+  project = var.gcp_project_id
+  name    = local.n.gcp_cert_map
+  labels  = local.labels
+}
 
-    condition_threshold {
-      filter          = "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.labels.check_id=\"${google_monitoring_uptime_check_config.dr_notice[0].uptime_check_id}\""
-      comparison      = "COMPARISON_GT"
-      threshold_value = 1
-      duration        = "120s"
+resource "google_certificate_manager_certificate_map_entry" "this" {
+  for_each = local.cert_domain_map
 
-      aggregations {
-        alignment_period     = "60s"
-        per_series_aligner   = "ALIGN_NEXT_OLDER"
-        cross_series_reducer = "REDUCE_COUNT_FALSE"
-        group_by_fields      = ["resource.label.host"]
+  project      = var.gcp_project_id
+  name         = local.cert_map_entry_names[each.key]
+  map          = google_certificate_manager_certificate_map.this.name
+  certificates = [google_certificate_manager_certificate.this.id]
+  hostname     = each.value
+  labels       = local.labels
+
+  lifecycle {
+    precondition {
+      condition     = length(local.cert_map_entry_names[each.key]) <= local.cert_name_max_length
+      error_message = "Certificate Map Entry 이름 ${local.cert_map_entry_names[each.key]} 이 ${local.cert_name_max_length}자를 넘습니다. san_prefixes 접두사를 줄이세요."
+    }
+  }
+}
+
+# -----------------------------------------------------------------------------
+# 4. GKE WEB 독립형 NEG 백엔드 (Phase 2: GKE + vetcore-web 배포 후 활성화)
+# -----------------------------------------------------------------------------
+
+data "google_compute_network_endpoint_group" "web" {
+  count = var.enable_app_backend ? 1 : 0
+
+  project = var.gcp_project_id
+  name    = var.web_neg_name
+  zone    = var.web_neg_zone
+}
+
+resource "google_compute_health_check" "app" {
+  count = var.enable_app_backend ? 1 : 0
+
+  project             = var.gcp_project_id
+  name                = local.n.gcp_lb_hc_app
+  check_interval_sec  = 10
+  timeout_sec         = 5
+  healthy_threshold   = 2
+  unhealthy_threshold = 3
+
+  http_health_check {
+    port         = var.app_port
+    request_path = var.health_check_path
+  }
+}
+
+resource "google_compute_backend_service" "app" {
+  count = var.enable_app_backend ? 1 : 0
+
+  project                 = var.gcp_project_id
+  name                    = local.n.gcp_lb_bs_app
+  protocol                = "HTTP"
+  load_balancing_scheme   = "EXTERNAL_MANAGED"
+  timeout_sec             = 30
+  session_affinity        = "GENERATED_COOKIE"
+  affinity_cookie_ttl_sec = var.session_affinity_ttl_sec
+  health_checks           = [google_compute_health_check.app[0].id]
+  # enable_armor = true 면 armor.tf 정책, false 면 외부에서 받은 정책(없으면 미연결)
+  security_policy = var.enable_armor ? google_compute_security_policy.armor[0].self_link : var.cloud_armor_policy_self_link
+
+  backend {
+    group                 = data.google_compute_network_endpoint_group.web[0].self_link
+    balancing_mode        = "RATE"
+    max_rate_per_endpoint = var.max_rate_per_endpoint
+  }
+
+  # LB 요청 로그 (Cloud Armor preview 결과 = jsonPayload.previewSecurityPolicy 도 여기에 남음)
+  log_config {
+    enable      = true
+    sample_rate = 1.0
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !(var.enable_armor && var.cloud_armor_policy_self_link != null)
+      error_message = "enable_armor = true 와 cloud_armor_policy_self_link 는 같이 쓸 수 없습니다 (정책은 하나만 연결)."
+    }
+  }
+}
+
+# -----------------------------------------------------------------------------
+# 5. HTTPS / HTTP(리다이렉트) 프록시 및 전달 규칙
+# -----------------------------------------------------------------------------
+
+resource "google_compute_url_map" "https" {
+  project = var.gcp_project_id
+  name    = local.n.gcp_lb_url_map
+
+  default_service = (var.enable_app_backend && var.serve_app) ? google_compute_backend_service.app[0].id : google_compute_backend_bucket.notice.id
+
+  # DR 런북 스모크 테스트용: apex·www 는 공지 페이지로 두고 dr.<domain> 만 GKE WEB 백엔드로 보냄
+  # - 전환(serve_app = true) 전에 GKE 쪽을 먼저 확인하기 위한 경로 (인증서 SAN 에 dr 포함 필요)
+  dynamic "host_rule" {
+    for_each = var.enable_app_backend ? [1] : []
+    content {
+      hosts        = ["dr.${var.domain_name}"]
+      path_matcher = "dr-app"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = var.enable_app_backend ? [1] : []
+    content {
+      name            = "dr-app"
+      default_service = google_compute_backend_service.app[0].id
+    }
+  }
+
+  # 앱이 5xx(과부하·장애)를 내면 그 요청만 공지 페이지로 바꿔 보여 줌 (응답 코드는 503)
+  # - URL map 단위 정책 → path_matcher(dr-app)는 따로 정하지 않았으므로 dr.<domain> 에도 그대로 적용
+  # - 백엔드 서비스가 붙어 있을 때만 의미 있음 (공지 버킷만 있는 Phase 1 은 생략) → enable_app_backend 일 때만
+  # - 4xx·429 는 바꾸지 않음 (앱이 이미 안내 화면을 줌). 세션 쿠키·파드 세션도 건드리지 않음
+  # - 응답 코드가 503 으로 같아 Uptime Check·/dr-health 판정(200/5xx)은 그대로. 원래 코드(500 등)는 LB 로그에서 확인
+  # - 전역 외부 애플리케이션 LB(EXTERNAL_MANAGED) 전용 기능
+  dynamic "default_custom_error_response_policy" {
+    for_each = var.enable_app_backend ? [1] : []
+    content {
+      error_service = google_compute_backend_bucket.notice.id
+
+      error_response_rule {
+        match_response_codes   = ["5xx"]
+        path                   = "/${google_storage_bucket_object.notice_index.name}"
+        override_response_code = 503
+      }
+
+      # 429 (Cloud Armor 요청 수 제한 초과) → 대기 페이지. 응답 코드는 429 그대로
+      #   앱이 내는 429(예약 동시 처리 초과)도 코드가 같아 이 페이지로 바뀜 (안내 내용은 같은 뜻)
+      error_response_rule {
+        match_response_codes   = ["429"]
+        path                   = "/${google_storage_bucket_object.notice_busy.name}"
+        override_response_code = 429
       }
     }
   }
+
+  lifecycle {
+    precondition {
+      condition     = !var.serve_app || var.enable_app_backend
+      error_message = "serve_app = true 는 enable_app_backend = true (Phase 2) 일 때만 사용할 수 있습니다."
+    }
+
+    # dr.<domain> host_rule 이 생기는데 인증서에 dr 이 없으면 스모크 테스트가 TLS 오류로 실패
+    precondition {
+      condition     = !var.enable_app_backend || contains(var.san_prefixes, "dr")
+      error_message = "enable_app_backend = true 면 dr.<domain> 경로가 생기므로 san_prefixes 에 \"dr\" 이 있어야 합니다."
+    }
+  }
+}
+
+resource "google_compute_target_https_proxy" "this" {
+  project         = var.gcp_project_id
+  name            = local.n.gcp_lb_https_proxy
+  url_map         = google_compute_url_map.https.id
+  certificate_map = "//certificatemanager.googleapis.com/${google_certificate_manager_certificate_map.this.id}"
+}
+
+resource "google_compute_global_forwarding_rule" "https" {
+  project               = var.gcp_project_id
+  name                  = local.n.gcp_lb_fr443
+  ip_address            = google_compute_global_address.lb.address
+  port_range            = "443"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  target                = google_compute_target_https_proxy.this.id
+  labels                = local.labels
+}
+
+resource "google_compute_url_map" "http_redirect" {
+  project = var.gcp_project_id
+  name    = "${local.n.gcp_lb_url_map}-http-redirect"
+
+  default_url_redirect {
+    https_redirect         = true
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+    strip_query            = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "this" {
+  project = var.gcp_project_id
+  name    = local.n.gcp_lb_http_proxy
+  url_map = google_compute_url_map.http_redirect.id
+}
+
+resource "google_compute_global_forwarding_rule" "http" {
+  project               = var.gcp_project_id
+  name                  = local.n.gcp_lb_fr80
+  ip_address            = google_compute_global_address.lb.address
+  port_range            = "80"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  target                = google_compute_target_http_proxy.this.id
+  labels                = local.labels
 }

@@ -1,66 +1,81 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
-
-# AWS 리전
-variable "aws_region" {
-  description = "AWS region"
-  type        = string
-  default     = "ap-northeast-2"
-}
-
-# 사용할 가용 영역 목록 — 서브넷 CIDR 목록과 순서 일치 필요
-variable "availability_zones" {
-  description = "List of Availability Zones (e.g., ap-northeast-2a, ap-northeast-2c)"
-  type        = list(string)
-  default     = ["ap-northeast-2a", "ap-northeast-2c"]
-}
-
-# VPC CIDR (tfvars로 주입, 하드코딩 금지)
+# 대역 계획·앱 /22 PoC 확인 필요: README "CIDR"
 variable "vpc_cidr" {
-  description = "CIDR block for the VPC (provided via terraform.tfvars, never hardcoded)"
+  description = "VPC 대역"
   type        = string
+  default     = "10.10.0.0/20"
 }
 
-# 퍼블릭 서브넷 CIDR 목록 (AZ 순서)
-variable "public_subnet_cidrs" {
-  description = "CIDR blocks for public subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# 프라이빗 앱(EKS) 서브넷 CIDR 목록 (AZ 순서)
-variable "private_app_subnet_cidrs" {
-  description = "CIDR blocks for private EKS/app subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# 프라이빗 DB 서브넷 CIDR 목록 (AZ 순서)
-variable "private_db_subnet_cidrs" {
-  description = "CIDR blocks for private RDS/DB subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# AWS VGW BGP ASN — GCP Cloud Router ASN과 달라야 함
-variable "amazon_side_asn" {
-  description = "BGP ASN for AWS Virtual Private Gateway (must differ from GCP Cloud Router ASN)"
-  type        = number
-}
-
-# SSM 전용 프라이빗 관리 EC2 생성 여부
-variable "enable_mgmt_ec2" {
-  description = "Whether to provision the private SSM-only management EC2 instance (stop after maintenance)"
+variable "enable_nat" {
+  description = "NAT 게이트웨이 생성 여부. false면 NAT만 지우고 EIP(공인 IP)는 남김 → 다시 true로 켜면 같은 공인·사설 IP로 생성"
   type        = bool
   default     = true
 }
 
-# 관리 EC2 인스턴스 타입
-variable "mgmt_instance_type" {
-  description = "EC2 instance type for private management host"
-  type        = string
-  default     = "t3.micro"
+variable "nat_private_ips" {
+  description = "NAT 사설 IP 고정 (키: 2a, 2c). 퍼블릭 서브넷 대역 안의 값"
+  type        = map(string)
+  default = {
+    "2a" = "10.10.0.133"
+    "2c" = "10.10.1.186"
+  }
 }
 
-# DR 장애 주입 리허설 시 DNS Firewall로 차단할 도메인 목록
-variable "dns_firewall_blocked_domains" {
-  description = "Domains blocked by DNS Firewall rule group during DR fault injection rehearsal (not attached to VPC by default)"
+variable "subnet_cidrs" {
+  description = "서브넷 대역 (키: pub_2a, pub_2c, app_2a, app_2c, db_2a, db_2c)"
+  type        = map(string)
+  default = {
+    pub_2a = "10.10.0.0/24"
+    pub_2c = "10.10.1.0/24"
+    app_2a = "10.10.4.0/22"
+    app_2c = "10.10.8.0/22"
+    db_2a  = "10.10.2.0/24"
+    db_2c  = "10.10.3.0/24"
+  }
+}
+
+variable "enable_mgmt_ec2" {
+  description = "관리 EC2 인스턴스 생성 여부 (SG·IAM 역할은 항상 만듦)"
+  type        = bool
+  default     = true
+}
+
+variable "mgmt_instance_type" {
+  type    = string
+  default = "t3.micro"
+}
+
+variable "mgmt_root_volume_size_gb" {
+  description = "루트 gp3 크기 (GiB)"
+  type        = number
+  default     = 30
+}
+
+variable "mgmt_user_data" {
+  description = "최초 부팅 스크립트 (scripts/setup-mgmt-ec2.sh). null 이면 없음. 바꿔도 기존 인스턴스에는 적용 안 됨 (ignore_changes)"
+  type        = string
+  default     = null
+}
+
+variable "mgmt_extra_managed_policy_arns" {
+  description = "관리 EC2 역할에 추가로 붙일 AWS 관리형 정책 ARN (기본: SSM + eks:DescribeCluster 만)"
   type        = list(string)
-  default     = ["rds.ap-northeast-2.amazonaws.com."]
+  default     = []
+}
+
+# 장애 주입 (dns_firewall.tf). DR 리허설 전용
+variable "dns_fault_block_domains" {
+  description = "장애 주입 때 NXDOMAIN 으로 막을 도메인 (보통 RDS 주소 하나). 빈 목록이면 규칙 그룹을 만들지 않음"
+  type        = list(string)
+  default     = []
+}
+
+variable "dns_fault_injection_enabled" {
+  description = "true면 장애 주입 규칙 그룹을 VPC에 연결 (RDS 이름 조회 차단). 리허설 때만 켜고 끝나면 false"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.dns_fault_injection_enabled || length(var.dns_fault_block_domains) > 0
+    error_message = "dns_fault_injection_enabled = true 는 dns_fault_block_domains 가 있을 때만 쓸 수 있습니다."
+  }
 }

@@ -52,15 +52,13 @@ rule "terraform_naming_convention" {
   format  = "snake_case"
 }
 
-# [태그 규칙] AWS 리소스에 modules/naming 이 제공하는 태그 10개 필수
-# - 무엇: 아래 10개 태그 중 하나라도 빠진 AWS 리소스가 있으면 린트 실패
-# - 왜: 비용 집계(cost_center·tier)·소유자 추적(team·owner)·정리 대상 구분(lifecycle)·
+# [태그 규칙] AWS 리소스에 필수 태그 11개 (네이밍·태그 규칙 5.1, AGENTS.md A3)
+# - 무엇: 아래 11개 태그 중 하나라도 빠진 AWS 리소스가 있으면 린트 실패
+# - 왜: 비용 집계(cost_center·tier·part)·소유자 추적(team·owner)·정리 대상 구분(lifecycle)·
 #   DR 역할 구분(dr_role)에 쓰이므로, 태그 누락을 PR 단계에서 막기 위함
-# - 10개 구성: modules/naming 의 common_meta 8개(project, env, cloud, dr_role, team, owner,
-#   cost_center, managed_by) + tier_tags 2개(tier, lifecycle)
-#   → provider default_tags 와 리소스별 tier_tags 로 실제 붙는 태그와 정확히 일치시킴
-# - part 태그는 현재 제외: modules/naming 이 아직 part 를 제공하지 않아 넣으면 모든 리소스가 실패함.
-#   팀 합의 후 modules/naming 에 part 를 추가할 때 이 목록에도 함께 추가할 것
+# - 검사 위치: 모듈 리소스는 모듈 폴더 단독 검사(make tflint 의 MODULE_DIRS)에서만 실제로 검사됨
+#   (루트 검사는 모듈 안 var.* 태그를 건너뛰고, 단독 검사는 루트 default_tags 를 보지 못함)
+#   → 모듈 리소스는 11개를 모두 var.* 로 직접 붙임. module 출력값(module.naming.*)은 평가 불가
 rule "aws_resource_missing_tags" {
   enabled = true
   tags = [
@@ -74,5 +72,6 @@ rule "aws_resource_missing_tags" {
     "managed_by",
     "tier",
     "lifecycle",
+    "part",
   ]
 }

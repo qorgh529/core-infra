@@ -1,137 +1,110 @@
-# [main.tf] 이 디렉터리의 핵심 리소스 정의
+# =============================================================================
+# modules/gcp/vpn — GCP HA VPN ↔ AWS Site-to-Site VPN (BGP)
+# - 1단계: HA VPN 게이트웨이 + Cloud Router (비용 없음) → 인터페이스 IP 2개를 AWS 로 넘김
+# - 2단계: aws_tunnels 를 받으면 외부 VPN 게이트웨이·터널·BGP 생성 (터널부터 과금)
+# - PSK(shared_secrets)는 코드·PR 에 넣지 않음. 버킷 tfvars 로만 전달
+# =============================================================================
 
-# naming 모듈: 공통 변수로 리소스 이름·태그(라벨)를 표준 규칙대로 생성 — 직접 문자열로 이름 짓지 말 것
-module "naming" {
-  source = "../../naming"
-
-  project       = var.project
-  cloud         = "gcp"
-  env           = var.env
-  dr_role       = "standby"
-  team          = var.team
-  owner         = var.owner
-  cost_center   = var.cost_center
-  managed_by    = var.managed_by
-  lifecycle_tag = var.lifecycle_tag
-}
-
-# module.vpc가 만든 VPC를 이름으로 조회
-data "google_compute_network" "this" {
-  name = var.vpc_name
-}
-
-# ---------- 1단계: HA VPN 게이트웨이 및 Cloud Router ----------
-# 1단계: HA VPN 게이트웨이 (인터페이스 IP를 AWS CGW로 전달)
+# HA VPN 게이트웨이: 공인 IP 인터페이스 2개 (0·1). AWS 고객 게이트웨이 IP 로 씀
 resource "google_compute_ha_vpn_gateway" "this" {
-  name        = module.naming.names.gcp_havpn
-  description = "Owner: ${var.owner}. HA VPN gateway to AWS Primary."
-  network     = data.google_compute_network.this.id
-  region      = var.gcp_region
-  labels      = module.naming.tier_tags["cmn"]
+  name    = local.n.gcp_havpn
+  region  = var.gcp_region
+  network = var.network_id
+  labels  = local.labels
 }
 
-# 1단계: BGP 라우터 — GKE 서브넷과 PSA 대역을 AWS에 광고
-resource "google_compute_router" "vpn" {
-  name        = module.naming.names.gcp_vpn_router
-  description = "Owner: ${var.owner}. BGP router advertising GKE subnet and Cloud SQL PSA range."
-  network     = data.google_compute_network.this.id
+# VPN 전용 Cloud Router (NAT 라우터와 분리 — modules/gcp/vpc 의 router-nat)
+# - 광고: 리전 서브넷 전체 + PSA 대역(Cloud SQL). PSA 는 피어링 대역이라 ALL_SUBNETS 에 안 들어감
+#   → AWS 가 Cloud SQL(DMS 대상)로 돌아오는 경로를 알려면 커스텀 광고가 꼭 필요
+resource "google_compute_router" "this" {
+  name        = local.n.gcp_vpn_router
+  description = "HA VPN BGP router to AWS"
   region      = var.gcp_region
+  network     = var.network_id
 
   bgp {
-    asn               = var.gcp_asn
+    asn               = var.gcp_router_asn
     advertise_mode    = "CUSTOM"
     advertised_groups = ["ALL_SUBNETS"]
 
-    advertised_ip_ranges {
-      range       = var.psa_cidr
-      description = "Cloud SQL PSA range"
+    dynamic "advertised_ip_ranges" {
+      for_each = var.extra_advertised_ranges
+      content {
+        range       = advertised_ip_ranges.value.range
+        description = advertised_ip_ranges.value.description
+      }
     }
   }
 }
 
-# ---------- 2단계: 외부 피어 게이트웨이, 터널 및 BGP 피어 ----------
-# 2단계(enable_tunnels): AWS 터널 외부 IP를 피어 게이트웨이로 등록
+# AWS 터널 외부 IP 를 담는 외부 VPN 게이트웨이 (인터페이스 순서 = aws_tunnels 순서)
 resource "google_compute_external_vpn_gateway" "aws" {
-  count = var.enable_tunnels ? 1 : 0
+  count = local.tunnels_enabled ? 1 : 0
 
-  name            = module.naming.names.gcp_peer_aws
-  description     = "Owner: ${var.owner}. AWS Site-to-Site VPN peer gateway."
-  redundancy_type = var.vpn_tunnel_count == 4 ? "FOUR_IPS_REDUNDANCY" : "TWO_IPS_REDUNDANCY"
-  labels          = module.naming.tier_tags["cmn"]
+  name            = local.n.gcp_peer_aws
+  description     = "AWS Site-to-Site VPN tunnel outside IPs"
+  redundancy_type = local.peer_redundancy_type
+  labels          = local.labels
 
   dynamic "interface" {
-    for_each = range(var.vpn_tunnel_count)
-
+    for_each = local.tunnels
     content {
-      id         = interface.value
-      ip_address = var.aws_tunnel_addresses[interface.value]
+      id         = interface.value.peer_interface
+      ip_address = interface.value.aws_outside_ip
     }
   }
 }
 
-# [미검증] shared_secret_wo support in pinned google provider version (governance 3.6).
-resource "google_compute_vpn_tunnel" "aws" {
-  count = var.enable_tunnels ? var.vpn_tunnel_count : 0
+resource "google_compute_vpn_tunnel" "this" {
+  for_each = local.tunnels
 
-  name                            = "${module.naming.names.gcp_vpn_tunnel_base}-t${count.index}"
-  description                     = "Owner: ${var.owner}. IPsec IKEv2 tunnel ${count.index} to AWS."
+  name                            = each.value.name
   region                          = var.gcp_region
   vpn_gateway                     = google_compute_ha_vpn_gateway.this.id
-  vpn_gateway_interface           = var.vpn_tunnel_count == 4 ? floor(count.index / 2) : 0
+  vpn_gateway_interface           = each.value.ha_vpn_interface
   peer_external_gateway           = google_compute_external_vpn_gateway.aws[0].id
-  peer_external_gateway_interface = count.index
-  shared_secret                   = var.aws_tunnel_psks[count.index]
-  router                          = google_compute_router.vpn.id
-  ike_version                     = 2
-  labels                          = module.naming.tier_tags["cmn"]
+  peer_external_gateway_interface = each.value.peer_interface
+  # write-only: PSK 를 GCP state 에 저장하지 않음. PSK 를 바꿀 때는 shared_secrets_version 을 올림
+  shared_secret_wo         = var.shared_secrets[each.value.index]
+  shared_secret_wo_version = var.shared_secrets_version
+  router                   = google_compute_router.this.id
+  ike_version              = 2
+  labels                   = local.labels
 }
 
-# 2단계: 터널별 라우터 인터페이스 (inside /30의 .2 사용)
-resource "google_compute_router_interface" "aws" {
-  count = var.enable_tunnels ? var.vpn_tunnel_count : 0
+resource "google_compute_router_interface" "this" {
+  for_each = local.tunnels
 
-  name       = "${module.naming.prefix}-if-aws-t${count.index}"
-  router     = google_compute_router.vpn.name
+  name       = each.value.router_interface
   region     = var.gcp_region
-  ip_range   = "${cidrhost(var.tunnel_inside_cidrs[count.index], 2)}/30"
-  vpn_tunnel = google_compute_vpn_tunnel.aws[count.index].name
+  router     = google_compute_router.this.name
+  ip_range   = each.value.router_ip_range
+  vpn_tunnel = google_compute_vpn_tunnel.this[each.key].name
 }
 
-# 2단계: 터널별 BGP 피어 (AWS 측 .1)
-resource "google_compute_router_peer" "aws" {
-  count = var.enable_tunnels ? var.vpn_tunnel_count : 0
+resource "google_compute_router_peer" "this" {
+  for_each = local.tunnels
 
-  name            = "${module.naming.prefix}-peer-aws-t${count.index}"
-  router          = google_compute_router.vpn.name
+  name            = each.value.router_peer
   region          = var.gcp_region
-  interface       = google_compute_router_interface.aws[count.index].name
-  peer_ip_address = cidrhost(var.tunnel_inside_cidrs[count.index], 1)
+  router          = google_compute_router.this.name
+  interface       = google_compute_router_interface.this[each.key].name
+  peer_ip_address = each.value.bgp_peer_ip
   peer_asn        = var.aws_asn
 }
 
-# ---------- Cloud Monitoring: HA VPN 터널 상태 알림 ----------
-# HA VPN 터널 다운 알림
-resource "google_monitoring_alert_policy" "vpn_tunnel_down" {
-  count = var.enable_tunnels ? 1 : 0
+# AWS VPC 에서 들어오는 ICMP 만 허용 (연결 확인용 ping). TCP 는 열지 않음
+# - DMS 는 Cloud SQL(PSA 피어링 쪽)이 RDS 로 먼저 접속하는 방향이라 이 VPC 방화벽과 무관
+resource "google_compute_firewall" "icmp_from_aws" {
+  count = var.allow_icmp_from_aws ? 1 : 0
 
-  display_name          = module.naming.names.gcp_alert_vpn
-  combiner              = "OR"
-  notification_channels = var.notification_channels
-  user_labels           = module.naming.tier_tags["cmn"]
+  name          = "${module.naming.prefix}-pri-cmn-fw-allow-aws-icmp"
+  description   = "Allow ICMP from AWS VPC over HA VPN (connectivity check)"
+  network       = var.network_id
+  direction     = "INGRESS"
+  source_ranges = [var.aws_vpc_cidr]
 
-  conditions {
-    display_name = "GCP HA VPN tunnel dropped (tunnel_established < 1)"
-
-    condition_threshold {
-      filter          = "metric.type=\"vpn.googleapis.com/network/tunnel_established\" AND resource.type=\"vpn_gateway\""
-      comparison      = "COMPARISON_LT"
-      threshold_value = 1
-      duration        = "180s"
-
-      aggregations {
-        alignment_period   = "60s"
-        per_series_aligner = "ALIGN_MIN"
-      }
-    }
+  allow {
+    protocol = "icmp"
   }
 }

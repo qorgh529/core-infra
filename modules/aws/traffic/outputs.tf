@@ -1,37 +1,54 @@
-# [outputs.tf] 다른 모듈·운영자가 참조하는 출력값 (envs 루트에서 다른 모듈 입력으로 배선됨)
-
-# CloudFront용 us-east-1 인증서 ARN
-output "cloudfront_acm_certificate_arn" {
-  description = "Validated us-east-1 ACM certificate ARN for CloudFront"
-  value       = aws_acm_certificate_validation.cloudfront.certificate_arn
+output "logs_bucket_name" {
+  description = "서울 통합 로그 S3 버킷 이름"
+  value       = aws_s3_bucket.logs.bucket
 }
 
-# CloudFront 도메인 (미생성 시 null)
-output "cloudfront_distribution_domain_name" {
-  description = "CloudFront distribution domain name (null when enable_cloudfront = false)"
-  value       = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_distribution.this[0].domain_name : null
+output "logs_bucket_arn" {
+  description = "서울 통합 로그 S3 버킷 ARN"
+  value       = aws_s3_bucket.logs.arn
 }
 
-# CloudFront VPC Origin ID 출력
-output "cloudfront_vpc_origin_id" {
-  description = "CloudFront VPC Origin ID"
-  value       = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_vpc_origin.alb[0].id : null
+output "cloudtrail_name" {
+  description = "CloudTrail 트레일 이름"
+  value       = aws_cloudtrail.main.name
 }
 
-# Primary 헬스체크 ID
-output "primary_health_check_id" {
-  description = "Route 53 primary health check ID"
-  value       = var.enable_failover_dns ? aws_route53_health_check.primary[0].id : null
+output "cloudtrail_arn" {
+  description = "CloudTrail 트레일 ARN (validate-logs·보안 알림 규칙에서 사용)"
+  value       = aws_cloudtrail.main.arn
 }
 
-# 리전 SNS 알림 토픽 ARN (aws/db·vpn 입력)
-output "sns_alert_topic_arn" {
-  description = "Regional SNS alert topic ARN (pass to modules/aws/db and modules/aws/vpn sns_topic_arn)"
-  value       = aws_sns_topic.alert.arn
+output "waf_logs_bucket_name" {
+  description = "us-east-1 CloudFront WAF 로그 S3 버킷 이름"
+  value       = try(aws_s3_bucket.waf_logs[0].bucket, null)
 }
 
-# us-east-1 SNS 알림 토픽 ARN
-output "sns_alert_topic_us_east_1_arn" {
-  description = "us-east-1 SNS alert topic ARN for Route 53 health check alarms"
-  value       = var.enable_failover_dns ? aws_sns_topic.alert_us_east_1[0].arn : null
+output "waf_logs_bucket_arn" {
+  description = "us-east-1 CloudFront WAF 로그 S3 버킷 ARN"
+  value       = try(aws_s3_bucket.waf_logs[0].arn, null)
+}
+
+output "notice_bucket_name" {
+  description = "us-east-1 503 정적 공지 페이지 S3 버킷 이름"
+  value       = try(aws_s3_bucket.notice[0].bucket, null)
+}
+
+output "notice_bucket_arn" {
+  description = "us-east-1 503 정적 공지 페이지 S3 버킷 ARN"
+  value       = try(aws_s3_bucket.notice[0].arn, null)
+}
+
+output "health_check_alarm_id" {
+  description = "알람용 Route 53 헬스체크 ID (⑤ us-east-1 CloudWatch 알람 HealthCheckStatus 차원 HealthCheckId)"
+  value       = try(aws_route53_health_check.alarm[0].id, null)
+}
+
+output "health_check_failover_id" {
+  description = "전환용 Route 53 헬스체크 ID (apex Primary 부착, 항상 disabled)"
+  value       = try(aws_route53_health_check.failover[0].id, null)
+}
+
+output "dr_failover_active" {
+  description = "현재 전환 상태 (true 면 apex → GCP)"
+  value       = var.dr_failover_active
 }

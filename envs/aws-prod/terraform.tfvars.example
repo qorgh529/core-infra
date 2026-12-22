@@ -1,16 +1,36 @@
-# envs/aws-prod 예시 (실제 값: s3://<state-bucket>/tfvars/aws-prod/terraform.tfvars). 실제 tfvars는 절대 커밋 금지.
-enable_cluster_resources = false # Phase 1 → 수동 EKS 생성 이후(Phase 2) true
+# =============================================================================
+# envs/aws-prod — terraform.tfvars 예시 (값 구조 안내용, 이번 PR 은 알림 관련 값만 정리)
+# - 실제 terraform.tfvars 는 커밋 금지 (.gitignore 의 *.tfvars 로 차단, 이 .example 만 예외)
+# - 실제 계정 ID·SNS ARN 을 넣지 않음 (플레이스홀더만 사용). 실제 값은 버킷 2단 tfvars 에만:
+#     s3://<STATE_BUCKET>/tfvars/aws-prod/terraform.tfvars
+# - 나머지 입력은 variables.tf 의 description·기본값을 따름
+# =============================================================================
 
-vpc_cidr                 = "10.0.0.0/16"
-public_subnet_cidrs      = ["10.0.0.0/24", "10.0.1.0/24"]
-private_app_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
-private_db_subnet_cidrs  = ["10.0.20.0/24", "10.0.21.0/24"]
-amazon_side_asn          = 64512
+# -----------------------------------------------------------------------------
+# 알림 SNS 주제 (DR 알림 2단계) — 모두 선택, 기본값 null (없으면 알림만 꺼짐, plan 은 그대로 통과)
+# - SNS 주제·Slack 연결(Amazon Q Developer in chat applications)은 콘솔에서 만든 기존 주제를 씀
+# -----------------------------------------------------------------------------
+# 서울 Warning: RDS·Valkey CloudWatch 알람 4종씩
+# alerts_warning_sns_topic_arn = "arn:aws:sns:ap-northeast-2:<ACCOUNT_ID>:<WARNING_TOPIC_NAME>"
 
-domain_name = "example.com"
+# 서울 Critical: 서울 Health 주제(아래)가 없을 때 AWS Health(EC2·ELB·RDS·EKS) + 시연용 규칙을 대신 받음. 값을 넣으면 이 주제 정책을 Terraform 이 관리
+# alerts_critical_sns_topic_arn = "arn:aws:sns:ap-northeast-2:<ACCOUNT_ID>:<CRITICAL_TOPIC_NAME>"
 
-# envs/gcp-prod 출력값에서 가져오는 크로스 클라우드 입력 (vpn_havpn_if0_ip 등)
-gcp_asn                 = 65515
-gcp_havpn_interface_ips = ["203.0.113.10"]
-tunnel_inside_cidrs     = ["169.254.10.0/30", "169.254.11.0/30"]
-gcp_psa_cidr            = "10.20.64.0/20"
+# us-east-1 Critical: Route 53 HealthCheckStatus 알람. us-east-1 Health 주제(아래)가 없으면 AWS Health(ROUTE53·CLOUDFRONT)도 받음
+# - victoria_metrics_probe.sns_topic_arn 에 쓰는 기존 us-east-1 Critical 주제를 그대로 써도 됨
+# alerts_us_east_1_critical_sns_topic_arn = "arn:aws:sns:us-east-1:<ACCOUNT_ID>:<US_EAST_1_CRITICAL_TOPIC_NAME>"
+
+# AWS Health 전용 (CSP 장애를 우리 서비스 알림과 다른 Slack 채널로 분리). 비워 두면 같은 리전 Critical 로 감
+# - 주제를 만들고 Slack 채널에 연결한 뒤에 넣을 것. Critical 과 같은 주제는 넣을 수 없음. 값을 넣으면 이 주제 정책을 Terraform 이 관리
+# 서울 Health: AWS Health(EC2·ELB·RDS·EKS) + 시연용 규칙
+# alerts_health_sns_topic_arn = "arn:aws:sns:ap-northeast-2:<ACCOUNT_ID>:<HEALTH_TOPIC_NAME>"
+
+# us-east-1 Health: AWS Health(ROUTE53·CLOUDFRONT)
+# alerts_us_east_1_health_sns_topic_arn = "arn:aws:sns:us-east-1:<ACCOUNT_ID>:<US_EAST_1_HEALTH_TOPIC_NAME>"
+
+# -----------------------------------------------------------------------------
+# 노드·알람용 헬스체크 (teardown / bring-up 때 바꾸는 값, README "NAT 끄기·켜기 순서")
+# -----------------------------------------------------------------------------
+# eks_ng_system_enabled              = true
+# traffic_create_alarm_health_check  = true
+# traffic_alarm_health_check_enabled = true # bring-up 뒤 꼭 true 로 (drift.yml after-bringup 가 검사)

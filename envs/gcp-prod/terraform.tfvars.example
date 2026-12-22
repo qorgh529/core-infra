@@ -1,15 +1,86 @@
-# envs/gcp-prod 예시 (실제 값: gs://<state-bucket>/tfvars/gcp-prod/terraform.tfvars). 실제 tfvars는 절대 커밋 금지.
-enable_cluster_resources = false # Phase 1 → 수동 GKE 생성 + Ingress NEG 이후(Phase 2) true
+# =============================================================================
+# envs/gcp-prod — terraform.tfvars 예시 (값 구조 안내용)
+# - 사용법: 이 파일을 terraform.tfvars 로 복사한 뒤 프로젝트에 맞게 값을 고침
+# - 실제 terraform.tfvars 는 커밋 금지 (.gitignore 의 *.tfvars 로 차단, 이 .example 만 예외)
+# - 여기에는 실제 프로젝트 ID 같은 값을 넣지 않음 (플레이스홀더만 사용)
+# - 공통 라벨 변수(project·env·team 등)는 1단 tfvars(tfvars/common.tfvars) 또는
+#   common_variables.tf 기본값을 쓰므로 적지 않음
+# - [2단 tfvars] plan 시 Makefile 이 state 버킷에서 2개를 받아 씀
+#     1단: gs://<STATE_BUCKET>/tfvars/common.tfvars
+#     2단: gs://<STATE_BUCKET>/tfvars/gcp-prod/terraform.tfvars  ← 이 파일의 실제 값
+# - 후속 PR 에서 모듈을 붙이면 그 모듈 입력 값을 이 파일과 버킷 2단 tfvars 에 함께 추가
+# =============================================================================
 
-gcp_project_id    = "example-project"
-app_subnet_cidr   = "10.20.0.0/20"
-gke_pods_cidr     = "10.24.0.0/14"
-gke_services_cidr = "10.28.0.0/20"
-psa_cidr          = "10.20.64.0/20"
-gcp_asn           = 65515
-aws_asn           = 64512
-wif_pool_name     = "projects/000000000000/locations/global/workloadIdentityPools/vetcore-prod-wif-pool"
+# 대상 GCP 프로젝트 ID (필수, 기본값 없음) — 실제 값은 버킷의 2단 tfvars 에만 둠
+gcp_project_id = "<GCP_PROJECT_ID>"
 
-# 2단계 VPN (envs/aws-prod가 터널 주소를 출력한 뒤 사용, PSK는 TF_VAR_aws_tunnel_psks로 전달)
-enable_tunnels = false
-gke_neg_name   = ""
+# 리소스 리전 (서울) — bootstrap/gcp 와 같은 값
+gcp_region = "asia-northeast3"
+
+# [2-Phase] 클러스터 의존 리소스 — 평소에는 false 로 두고, make plan-gcp PHASE=1|2 가 덮어씀
+enable_cluster_resources = false
+
+# -----------------------------------------------------------------------------
+# modules/gcp/registry — Artifact Registry·ci-push SA
+# -----------------------------------------------------------------------------
+# (필수) bootstrap/gcp 출력 wif_pool_name 값 — 프로젝트 "번호" 포함, 실제 값은 버킷 2단 tfvars 에만
+#   확인: terraform -chdir=bootstrap/gcp output -raw wif_pool_name
+wif_pool_name = "projects/<GCP_PROJECT_NUMBER>/locations/global/workloadIdentityPools/<WIF_POOL_ID>"
+
+# (선택) 기본값과 같으면 생략 가능
+# github_org                = "bespin-CORE" # ci-push SA 가장 허용 조직
+# app_repo_name             = "app"         # ci-push SA 가장 허용 레포 (<github_org>/<app_repo_name>)
+
+# -----------------------------------------------------------------------------
+# modules/gcp/vpc — 기본값(아래)과 같으면 생략 가능
+# -----------------------------------------------------------------------------
+# vpc_app_subnet_cidr   = "10.20.0.0/22"
+# vpc_gke_pods_cidr     = "10.21.0.0/20" # /20 = 노드 최대 16대
+# vpc_gke_services_cidr = "10.22.0.0/20" # null = GKE 관리형 기본 대역
+# vpc_mgmt_subnet_cidr  = "10.20.4.0/24"
+# vpc_psa_cidr          = "10.30.0.0/20" # 바꾸면 AWS 담당에게 알림 (RDS SG·VPN)
+# vpc_enable_nat        = true
+# vpc_enable_mgmt_vm    = true
+# vpc_mgmt_vm_zone           = null      # null = <gcp_region>-a
+# vpc_mgmt_vm_machine_type   = "e2-small"
+# vpc_mgmt_vm_desired_status = null      # null = 전원 상태를 Terraform 이 관리하지 않음
+# vpc_mgmt_install_k8s_tools = true      # 관리 VM 최초 부팅 때 scripts/setup-mgmt-vm.sh 실행
+
+# -----------------------------------------------------------------------------
+# modules/gcp/vpn — 2단계. 아래 두 값은 AWS apply 뒤에 채움 (PSK 는 커밋 금지, 버킷 tfvars 에만)
+# -----------------------------------------------------------------------------
+# vpn_gcp_router_asn = 65010
+# vpn_aws_asn        = 64512
+# vpn_aws_vpc_cidr   = "10.10.0.0/20"
+# vpn_aws_tunnels = [ # envs/aws-prod: terraform output -json vpn_tunnels_for_gcp
+#   { outside_ip = "<AWS 터널 a1 외부 IP>", vgw_inside_ip = "169.254.10.1", cgw_inside_ip = "169.254.10.2" },
+#   { outside_ip = "<AWS 터널 a2 외부 IP>", vgw_inside_ip = "169.254.10.5", cgw_inside_ip = "169.254.10.6" },
+# ] # 터널 2개 (AWS 연결 1개, 12/8 팀 결정)
+# vpn_shared_secrets = ["<PSK a1>", "<PSK a2>"]
+
+# -----------------------------------------------------------------------------
+# modules/gcp/db — 순서: modules/gcp/db/README.md "구축 순서"
+# - 복제 계정 비밀번호는 여기 넣지 않음: Secret Manager vetcore-prod-db-repl 에 사람이 등록 (DMS 켜기 전)
+# -----------------------------------------------------------------------------
+# db_cloudsql_tier     = "db-custom-1-3840" # 성능 테스트로 확정, DMS 시작 전에 반영
+# db_enable_dms        = false              # VPN·RDS SG(PSA 대역)·복제 계정 준비 후 true
+# db_rds_source_host   = "<RDS 엔드포인트>"
+# db_dms_desired_state = "NOT_STARTED"      # verify 통과 후 "RUNNING"
+# db_backup_enabled    = false              # DMS 승격 직후 true (db_enable_dms = false 와 같이)
+
+# -----------------------------------------------------------------------------
+# modules/gcp/gke — Phase 2 (enable_cluster_resources = true) 적용. 기본값과 같으면 생략 가능
+# -----------------------------------------------------------------------------
+# gke_np_system_enabled     = true
+# gke_np_app_min_node_count = 0
+# gke_np_app_max_node_count = 3
+# gke_deletion_protection   = true
+
+# -----------------------------------------------------------------------------
+# Cloud Monitoring 알림 채널 — 비우면(기본 []) 알림 정책을 만들지 않음
+# - 채널은 콘솔·gcloud 로 먼저 만들고 ID 만 버킷 2단 tfvars 에 넣음 (실제 ID 를 여기 적지 않음)
+#   확인: gcloud beta monitoring channels list --format="value(name,displayName)"
+# -----------------------------------------------------------------------------
+# alerts_critical_notification_channels = ["projects/<GCP_PROJECT_ID>/notificationChannels/<CHANNEL_NUMBER>"]
+# alerts_warning_notification_channels  = ["projects/<GCP_PROJECT_ID>/notificationChannels/<CHANNEL_NUMBER>"]
+# traffic_enable_uptime_check           = false # DR 전환으로 WEB 파드가 뜬 뒤 true

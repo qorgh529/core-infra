@@ -1,119 +1,95 @@
-# [main.tf] 이 디렉터리의 핵심 리소스 정의
+# =============================================================================
+# modules/aws/edge/main.tf — 1차 apply 대상 (ALB 가 없어도 만들 수 있는 것)
+#   1. ACM 인증서 2개 + DNS 검증 (cf: us-east-1, alb: 서울. alb 는 LBC 가 Ingress tls.hosts 로 자동 탐색)
+#   2. ALB 보안 그룹 (ALB 자체는 gitops Ingress → LBC 가 만듦. Ingress 가 SG 를 이름으로 지정)
+# Route 53 호스팅 영역은 콘솔로 만든 것을 조회만 함 (지우면 도메인 NS 위임이 깨짐)
+# CloudFront·VPC origin·Alias 레코드는 cloudfront.tf (create_cloudfront = true 일 때)
+# =============================================================================
 
-# 모듈 입력 vpc_id로 기존 VPC를 조회 (CIDR 등 속성 참조용, 생성하지 않음)
-data "aws_vpc" "this" {
-  id = var.vpc_id
+data "aws_route53_zone" "main" {
+  name         = var.domain_name
+  private_zone = false
 }
 
-# CloudFront origin-facing 관리형 Prefix List 조회 (1단계 ALB 인바운드 소스)
-data "aws_ec2_managed_prefix_list" "cloudfront" {
-  name = "com.amazonaws.global.cloudfront.origin-facing"
-}
+# -----------------------------------------------------------------------------
+# 1. ACM 인증서
+# -----------------------------------------------------------------------------
+resource "aws_acm_certificate" "cf" {
+  provider = aws.us_east_1
 
-# 퍼블릭 Hosted Zone — 실수 삭제 방지(prevent_destroy) 적용
-resource "aws_route53_zone" "this" {
-  name    = var.domain_name
-  comment = "VetCore public hosted zone (NS delegation required at registrar)"
-
-  lifecycle {
-    prevent_destroy = true
-  }
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = "${module.naming.prefix}-pub-web-r53-zone"
-  })
-}
-
-# origin.<domain> 리전 ACM 인증서 (ALB TLS 종료용)
-resource "aws_acm_certificate" "origin" {
-  domain_name               = local.origin_domain
-  subject_alternative_names = ["dev.${var.domain_name}"]
+  domain_name               = var.domain_name
+  subject_alternative_names = local.cf_sans
   validation_method         = "DNS"
+
+  tags = merge(local.tags, { Name = local.names["acm_cf"] })
 
   lifecycle {
     create_before_destroy = true
   }
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.acm_alb
-  })
 }
 
-# origin ACM 인증서 DNS 검증용 CNAME 레코드
-resource "aws_route53_record" "origin_acm_validation" {
-  for_each = {
-    for dvo in aws_acm_certificate.origin.domain_validation_options : dvo.domain_name => {
-      name   = dvo.resource_record_name
-      record = dvo.resource_record_value
-      type   = dvo.resource_record_type
-    }
+resource "aws_acm_certificate" "alb" {
+  domain_name               = var.domain_name
+  subject_alternative_names = local.alb_sans
+  validation_method         = "DNS"
+
+  tags = merge(local.tags, { Name = local.names["acm_alb"] })
+
+  lifecycle {
+    create_before_destroy = true
   }
-
-  allow_overwrite = true
-  zone_id         = aws_route53_zone.this.zone_id
-  name            = each.value.name
-  type            = each.value.type
-  ttl             = 60
-  records         = [each.value.record]
 }
 
-# DNS 검증 완료까지 대기 → 검증된 인증서 ARN 확정
-resource "aws_acm_certificate_validation" "origin" {
-  certificate_arn         = aws_acm_certificate.origin.arn
-  validation_record_fqdns = [for record in aws_route53_record.origin_acm_validation : record.fqdn]
+# DNS 검증 레코드 (두 인증서가 같은 도메인이면 같은 CNAME 을 쓰므로 도메인당 한 벌)
+resource "aws_route53_record" "acm_validation" {
+  for_each = local.validation_domains
+
+  zone_id = data.aws_route53_zone.main.zone_id
+  name    = local.validation_options[each.value].resource_record_name
+  type    = local.validation_options[each.value].resource_record_type
+  records = [local.validation_options[each.value].resource_record_value]
+  ttl     = 300
+
+  allow_overwrite = true # 예전 인증서가 남긴 같은 CNAME 이 영역에 있어도 덮어씀
 }
 
-# ALB 보안그룹: Stage 4-1은 CloudFront Prefix List 사용, Stage 19에서 VPC Origin SG로만 전환
-# CloudFront 전용 ALB 보안그룹 (단계별로 소스가 바뀜)
-resource "aws_security_group" "alb_cf" {
-  name        = module.naming.names.alb_sg_cf
-  description = "ALB ingress from CloudFront (prefix list in stage 1, VPC origin SG in stage 19)"
-  vpc_id      = data.aws_vpc.this.id
+# 검증 완료(ISSUED)까지 기다림. 보통 1~5분
+resource "aws_acm_certificate_validation" "cf" {
+  provider = aws.us_east_1
 
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.alb_sg_cf
-  })
+  certificate_arn = aws_acm_certificate.cf.arn
+  validation_record_fqdns = [
+    for d in concat([var.domain_name], local.cf_sans) : aws_route53_record.acm_validation[d].fqdn
+  ]
 }
 
-# 1단계: CloudFront Prefix List에서 443 허용 (use_vpc_origin_sg=false일 때)
-resource "aws_vpc_security_group_ingress_rule" "alb_from_cf_prefix_list" {
-  count = var.use_vpc_origin_sg ? 0 : 1
+resource "aws_acm_certificate_validation" "alb" {
+  certificate_arn = aws_acm_certificate.alb.arn
+  validation_record_fqdns = [
+    for d in concat([var.domain_name], local.alb_sans) : aws_route53_record.acm_validation[d].fqdn
+  ]
+}
 
-  security_group_id = aws_security_group.alb_cf.id
-  description       = "HTTPS 443 from CloudFront origin-facing managed prefix list (stage 1)"
+# -----------------------------------------------------------------------------
+# 2. ALB 보안 그룹 — gitops Ingress 의 alb.ingress.kubernetes.io/security-groups 가 이 이름으로 찾음
+#    인바운드: CloudFront VPC origin 관리형 SG 에서 443 만 (cloudfront.tf, create_cloudfront)
+#    아웃바운드: VPC 안 web 파드 포트만 (파드 쪽 인바운드는 LBC 가 manage-backend-security-group-rules 로 추가)
+# -----------------------------------------------------------------------------
+resource "aws_security_group" "alb" {
+  name        = local.names["alb_sg"]
+  description = "VetCore internal ALB (CloudFront VPC origin only)"
+  vpc_id      = var.vpc_id
+
+  tags = merge(local.tags, { Name = local.names["alb_sg"] })
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_to_app" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "tcp"
-  from_port         = 443
-  to_port           = 443
-  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
-}
+  from_port         = var.app_port
+  to_port           = var.app_port
+  description       = "web pod ${var.app_port} (target-type ip)"
 
-# 19단계: CloudFront VPC Origin SG에서만 443 허용 (use_vpc_origin_sg=true일 때)
-resource "aws_vpc_security_group_ingress_rule" "alb_from_vpc_origin_sg" {
-  count = var.use_vpc_origin_sg && var.vpc_origin_security_group_id != "" ? 1 : 0
-
-  security_group_id            = aws_security_group.alb_cf.id
-  description                  = "HTTPS 443 strictly from CloudFront VPC Origin SG (stage 19)"
-  ip_protocol                  = "tcp"
-  from_port                    = 443
-  to_port                      = 443
-  referenced_security_group_id = var.vpc_origin_security_group_id
-}
-
-# ALB → VPC 내부 타깃으로 아웃바운드 허용
-resource "aws_vpc_security_group_egress_rule" "alb_to_vpc" {
-  security_group_id = aws_security_group.alb_cf.id
-  description       = "Allow ALB outbound traffic to VPC targets"
-  ip_protocol       = "-1"
-  cidr_ipv4         = data.aws_vpc.this.cidr_block
-}
-
-# Route 53 헬스체크 전용 ALB 보안그룹 (CloudFront SG와 분리해 규칙 충돌 방지)
-resource "aws_security_group" "alb_r53hc" {
-  name        = module.naming.names.alb_sg_r53hc
-  description = "Dedicated security group for Route 53 health check origin access"
-  vpc_id      = data.aws_vpc.this.id
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.alb_sg_r53hc
-  })
+  tags = merge(local.tags, { Name = "${local.names["alb_sg"]}-egress-app" })
 }

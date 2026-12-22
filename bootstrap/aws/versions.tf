@@ -1,6 +1,6 @@
 # =============================================================================
 # bootstrap/aws — Terraform·provider 버전 제약
-# - required_version ">= 1.11": 레포 루트 .terraform-version 과 최소 버전을 맞춤
+# - required_version ">= 1.11": 레포 루트 .terraform-version(1.15.8)과 최소 버전을 맞춤
 #   (backend.tf 의 S3 네이티브 잠금 use_lockfile 은 1.10+ 기능, 팀 표준은 1.11 이상)
 # - provider 는 "~>"(비관적 제약)로 마이너 업데이트만 허용 → 메이저 변경으로 인한 깨짐 방지
 # - 실제 설치 버전·해시는 같은 폴더 .terraform.lock.hcl(6.74.0)이 고정 → 로컬·CI 동일 버전 보장

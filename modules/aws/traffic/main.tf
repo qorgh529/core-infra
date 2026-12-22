@@ -1,308 +1,447 @@
-# [main.tf] 이 디렉터리의 핵심 리소스 정의
-# ---------- CloudFront용 us-east-1 ACM 인증서 ----------
-resource "aws_acm_certificate" "cloudfront" {
+# =============================================================================
+# modules/aws/traffic — S3 스토리지 · 수명주기 (통합 로그, WAF 로그, 503 공지)
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. 서울 통합 로그 버킷 (CloudTrail, ALB, VPC Flow, CloudFront)
+# - Append-only 로그 데이터이므로 Versioning OFF 로 두고 Prefix별 Expiration만 적용
+# -----------------------------------------------------------------------------
+resource "aws_s3_bucket" "logs" {
+  bucket = local.names["logs_s3"]
+
+  tags = merge(local.cmn_tags, {
+    Name = local.names["logs_s3"]
+  })
+}
+
+resource "aws_s3_bucket_versioning" "logs" {
+  bucket = aws_s3_bucket.logs.id
+
+  versioning_configuration {
+    status = "Disabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "logs" {
+  bucket = aws_s3_bucket.logs.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "logs" {
+  bucket = aws_s3_bucket.logs.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "logs" {
+  bucket                                 = aws_s3_bucket.logs.id
+  transition_default_minimum_object_size = "all_storage_classes_128K"
+
+  dynamic "rule" {
+    for_each = var.log_retention_days
+    content {
+      id     = "${rule.key}-logs-retention"
+      status = "Enabled"
+
+      filter {
+        prefix = "${rule.key}/"
+      }
+
+      expiration {
+        days = rule.value
+      }
+    }
+  }
+
+  rule {
+    id     = "abort-incomplete-multipart"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = var.abort_incomplete_multipart_days
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.logs]
+}
+
+data "aws_iam_policy_document" "logs" {
+  # CloudTrail (cloudtrail/AWSLogs/<ACCOUNT_ID>/*)
+  statement {
+    sid    = "AWSCloudTrailAclCheck"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+
+    actions   = ["s3:GetBucketAcl"]
+    resources = [aws_s3_bucket.logs.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  statement {
+    sid    = "AWSCloudTrailWrite"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudtrail.amazonaws.com"]
+    }
+
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.logs.arn}/cloudtrail/AWSLogs/${data.aws_caller_identity.current.account_id}/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-acl"
+      values   = ["bucket-owner-full-control"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  # VPC Flow Logs 및 CloudFront 표준 로그 v2 (vpc-flow/AWSLogs/..., cloudfront/AWSLogs/...)
+  statement {
+    sid    = "AWSLogDeliveryAclCheck"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    actions   = ["s3:GetBucketAcl"]
+    resources = [aws_s3_bucket.logs.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  statement {
+    sid    = "AWSLogDeliveryWrite"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    actions = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.logs.arn}/vpc-flow/AWSLogs/${data.aws_caller_identity.current.account_id}/*",
+      "${aws_s3_bucket.logs.arn}/cloudfront/AWSLogs/${data.aws_caller_identity.current.account_id}/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-acl"
+      values   = ["bucket-owner-full-control"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  # ALB 액세스 로그 (alb/AWSLogs/<ACCOUNT_ID>/*)
+  statement {
+    sid    = "AWSALBAccessLogsWrite"
+    effect = "Allow"
+
+    principals {
+      type        = "AWS"
+      identifiers = [data.aws_elb_service_account.current.arn]
+    }
+
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.logs.arn}/alb/AWSLogs/${data.aws_caller_identity.current.account_id}/*"]
+  }
+}
+
+resource "aws_s3_bucket_policy" "logs" {
+  bucket = aws_s3_bucket.logs.id
+  policy = data.aws_iam_policy_document.logs.json
+}
+
+# -----------------------------------------------------------------------------
+# 1-1. CloudTrail 트레일 (계정 API 호출 감사 로그 → 위 통합 로그 버킷 cloudtrail/)
+# - 모든 리전 + 글로벌 서비스 이벤트: us-east-1(IAM·CloudFront·WAF·Route 53)과 안 쓰는 리전 활동도 기록
+# - 관리 이벤트 읽기·쓰기 전체: GetSecretValue 같은 읽기 이벤트도 조회 대상. 계정의 첫 트레일이라 무료
+# - 무결성 검증: 다이제스트 파일도 cloudtrail/ 경로에 쌓여 같은 365일 보관 규칙을 따름
+# - 데이터 이벤트·Insights·CloudWatch Logs 전송은 하지 않음. 보안 알림은 EventBridge 규칙으로 처리
+# - s3_key_prefix 는 위 버킷 정책 경로(cloudtrail/AWSLogs/<ACCOUNT_ID>/*)와 같아야 함
+# -----------------------------------------------------------------------------
+resource "aws_cloudtrail" "main" {
+  name           = module.naming.names.cloudtrail
+  s3_bucket_name = aws_s3_bucket.logs.id
+  s3_key_prefix  = "cloudtrail"
+
+  is_multi_region_trail         = true
+  include_global_service_events = true
+  enable_log_file_validation    = true
+  enable_logging                = true
+
+  advanced_event_selector {
+    name = "management-events-all"
+
+    field_selector {
+      field  = "eventCategory"
+      equals = ["Management"]
+    }
+  }
+
+  tags = merge(local.cmn_tags, {
+    Name = module.naming.names.cloudtrail
+  })
+
+  # 버킷 정책이 먼저 있어야 트레일 생성 때 버킷 쓰기 권한 확인을 통과함
+  # (없으면 InsufficientS3BucketPolicyException)
+  depends_on = [aws_s3_bucket_policy.logs]
+}
+
+# -----------------------------------------------------------------------------
+# 2. us-east-1 CloudFront WAF 로그 버킷 (aws-waf-logs-* 접두사 필수)
+# - AWS 기본 관리형 KMS(aws/s3) 미지원 -> SSE-S3(AES256) 적용
+# -----------------------------------------------------------------------------
+resource "aws_s3_bucket" "waf_logs" {
+  count    = var.enable_waf_bucket ? 1 : 0
   provider = aws.us_east_1
+  bucket   = local.names["waf_logs_s3"]
 
-  domain_name               = var.domain_name
-  subject_alternative_names = ["www.${var.domain_name}"]
-  validation_method         = "DNS"
-
-  lifecycle {
-    create_before_destroy = true
-  }
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.acm_cf
+  tags = merge(local.web_tags, {
+    Name = local.names["waf_logs_s3"]
   })
 }
 
-# CloudFront 인증서 DNS 검증 CNAME
-resource "aws_route53_record" "cf_acm_validation" {
-  for_each = {
-    for dvo in aws_acm_certificate.cloudfront.domain_validation_options : dvo.domain_name => {
-      name   = dvo.resource_record_name
-      record = dvo.resource_record_value
-      type   = dvo.resource_record_type
-    }
-  }
-
-  allow_overwrite = true
-  zone_id         = var.route53_zone_id
-  name            = each.value.name
-  type            = each.value.type
-  ttl             = 60
-  records         = [each.value.record]
-}
-
-# CloudFront 인증서 검증 완료 대기
-resource "aws_acm_certificate_validation" "cloudfront" {
+resource "aws_s3_bucket_versioning" "waf_logs" {
+  count    = var.enable_waf_bucket ? 1 : 0
   provider = aws.us_east_1
+  bucket   = aws_s3_bucket.waf_logs[0].id
 
-  certificate_arn         = aws_acm_certificate.cloudfront.arn
-  validation_record_fqdns = [for record in aws_route53_record.cf_acm_validation : record.fqdn]
-}
-
-# ---------- CloudFront VPC Origin + 배포 ----------
-# 내부(internal) ALB를 퍼블릭 노출 없이 CloudFront 오리진으로 연결하는 VPC Origin
-resource "aws_cloudfront_vpc_origin" "alb" {
-  count = var.enable_cloudfront && var.internal_alb_arn != "" ? 1 : 0
-
-  vpc_origin_endpoint_config {
-    name                   = module.naming.names.cf_vpc_origin
-    arn                    = var.internal_alb_arn
-    http_port              = 80
-    https_port             = 443
-    origin_protocol_policy = "https-only"
-
-    origin_ssl_protocols {
-      items    = ["TLSv1.2"]
-      quantity = 1
-    }
-  }
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.cf_vpc_origin
-  })
-}
-
-# CloudFront 배포: 캐싱 비활성(동적 WAS) + 포워딩 헤더 주입
-resource "aws_cloudfront_distribution" "this" {
-  count = var.enable_cloudfront && var.internal_alb_arn != "" ? 1 : 0
-
-  enabled             = true
-  is_ipv6_enabled     = true
-  comment             = module.naming.names.cloudfront
-  aliases             = [var.domain_name]
-  price_class         = "PriceClass_200"
-  default_root_object = ""
-
-  origin {
-    domain_name = "origin.${var.domain_name}"
-    origin_id   = "vetcore-alb-vpc-origin"
-
-    vpc_origin_config {
-      vpc_origin_id = aws_cloudfront_vpc_origin.alb[0].id
-    }
-
-    # 오리진 도메인이 origin.<domain>(ALB TLS SNI)이라 WAS는 뷰어의
-    # 호스트를 보지 못함. 리다이렉트가 공개 도메인을 향하도록 forwarded 헤더를 주입.
-    custom_header {
-      name  = "X-Forwarded-Host"
-      value = var.domain_name
-    }
-
-    custom_header {
-      name  = "X-Forwarded-Proto"
-      value = "https"
-    }
-
-    custom_header {
-      name  = "X-Forwarded-Port"
-      value = "443"
-    }
-  }
-
-  default_cache_behavior {
-    target_origin_id       = "vetcore-alb-vpc-origin"
-    viewer_protocol_policy = "redirect-to-https"
-    allowed_methods        = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
-    cached_methods         = ["GET", "HEAD"]
-    compress               = true
-
-    # 동적 Spring Boot WAS용 관리형 CachingDisabled + AllViewerExceptHostHeader
-    cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
-    origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
-  }
-
-  restrictions {
-    geo_restriction {
-      restriction_type = "none"
-    }
-  }
-
-  viewer_certificate {
-    acm_certificate_arn      = aws_acm_certificate_validation.cloudfront.certificate_arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
-  }
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.cloudfront
-  })
-}
-
-# ---------- (선택) GCP Certificate Manager DNS 인증 CNAME ----------
-# (선택) GCP Certificate Manager DNS 인증용 CNAME을 AWS Hosted Zone에 생성
-resource "aws_route53_record" "gcp_cert_dns_auth" {
-  count = var.gcp_cert_dns_auth_record_name != "" && var.gcp_cert_dns_auth_record_value != "" ? 1 : 0
-
-  allow_overwrite = true
-  zone_id         = var.route53_zone_id
-  name            = var.gcp_cert_dns_auth_record_name
-  type            = "CNAME"
-  ttl             = 60
-  records         = [var.gcp_cert_dns_auth_record_value]
-}
-
-# ---------- Route 53 헬스체크 및 페일오버 레코드 ----------
-# Primary(AWS) 엔드포인트 헬스체크 — 실패 시 DNS 페일오버 트리거
-resource "aws_route53_health_check" "primary" {
-  count = var.enable_failover_dns ? 1 : 0
-
-  fqdn              = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_distribution.this[0].domain_name : var.primary_lb_dns_name
-  port              = 443
-  type              = "HTTPS"
-  resource_path     = var.health_check_path
-  failure_threshold = 3
-  request_interval  = 30
-
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.r53_hc_primary
-  })
-}
-
-# 페일오버 PRIMARY 레코드 (CloudFront 또는 대체 LB)
-resource "aws_route53_record" "primary" {
-  count = var.enable_failover_dns ? 1 : 0
-
-  zone_id        = var.route53_zone_id
-  name           = var.domain_name
-  type           = "A"
-  set_identifier = "primary-aws"
-
-  failover_routing_policy {
-    type = "PRIMARY"
-  }
-
-  health_check_id = aws_route53_health_check.primary[0].id
-
-  alias {
-    name                   = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_distribution.this[0].domain_name : var.primary_lb_dns_name
-    zone_id                = var.enable_cloudfront && var.internal_alb_arn != "" ? aws_cloudfront_distribution.this[0].hosted_zone_id : var.primary_lb_zone_id
-    evaluate_target_health = false
+  versioning_configuration {
+    status = "Disabled"
   }
 }
 
-# 페일오버 SECONDARY 레코드 (GCP DR 외부 LB 고정 IP)
-resource "aws_route53_record" "secondary" {
-  count = var.enable_failover_dns && var.secondary_lb_ip != "" ? 1 : 0
-
-  zone_id        = var.route53_zone_id
-  name           = var.domain_name
-  type           = "A"
-  ttl            = 60
-  set_identifier = "secondary-gcp"
-
-  failover_routing_policy {
-    type = "SECONDARY"
-  }
-
-  records = [var.secondary_lb_ip]
-}
-
-# DR 사이트 직접 접근용 레코드 (점검·업타임 체크용)
-resource "aws_route53_record" "dr_direct" {
-  count = var.secondary_lb_ip != "" ? 1 : 0
-
-  zone_id = var.route53_zone_id
-  name    = "dr.${var.domain_name}"
-  type    = "A"
-  ttl     = 60
-  records = [var.secondary_lb_ip]
-}
-
-# ---------- SNS 알림 토픽 및 CloudWatch 알람 ----------
-# 리전 알림 SNS 토픽 (DB·VPN·ALB 알람 공용)
-resource "aws_sns_topic" "alert" {
-  name = module.naming.names.sns_alert
-
-  tags = merge(module.naming.tier_tags["cmn"], {
-    Name = module.naming.names.sns_alert
-  })
-}
-
-# 리전 알림 토픽 이메일 구독
-resource "aws_sns_topic_subscription" "alert_email" {
-  for_each = toset(var.alert_email_endpoints)
-
-  topic_arn = aws_sns_topic.alert.arn
-  protocol  = "email"
-  endpoint  = each.value
-}
-
-# us-east-1 알림 토픽 — Route 53 헬스체크 메트릭이 us-east-1에만 게시되기 때문
-resource "aws_sns_topic" "alert_us_east_1" {
+resource "aws_s3_bucket_server_side_encryption_configuration" "waf_logs" {
+  count    = var.enable_waf_bucket ? 1 : 0
   provider = aws.us_east_1
-  count    = var.enable_failover_dns ? 1 : 0
+  bucket   = aws_s3_bucket.waf_logs[0].id
 
-  name = module.naming.names.sns_alert
-
-  tags = merge(module.naming.tier_tags["cmn"], {
-    Name = module.naming.names.sns_alert
-  })
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
 }
 
-# us-east-1 알림 토픽 이메일 구독
-resource "aws_sns_topic_subscription" "alert_email_us_east_1" {
+resource "aws_s3_bucket_public_access_block" "waf_logs" {
+  count    = var.enable_waf_bucket ? 1 : 0
   provider = aws.us_east_1
-  for_each = var.enable_failover_dns ? toset(var.alert_email_endpoints) : toset([])
+  bucket   = aws_s3_bucket.waf_logs[0].id
 
-  topic_arn = aws_sns_topic.alert_us_east_1[0].arn
-  protocol  = "email"
-  endpoint  = each.value
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
 }
 
-# Primary 헬스체크 실패 알람 (us-east-1)
-resource "aws_cloudwatch_metric_alarm" "r53_health_check" {
-  provider = aws.us_east_1
-  count    = var.enable_failover_dns ? 1 : 0
+resource "aws_s3_bucket_lifecycle_configuration" "waf_logs" {
+  count                                  = var.enable_waf_bucket ? 1 : 0
+  provider                               = aws.us_east_1
+  bucket                                 = aws_s3_bucket.waf_logs[0].id
+  transition_default_minimum_object_size = "all_storage_classes_128K"
 
-  alarm_name          = module.naming.names.cw_r53hc
-  alarm_description   = "Route 53 primary health check failed (us-east-1)"
-  namespace           = "AWS/Route53"
-  metric_name         = "HealthCheckStatus"
-  statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = 2
-  threshold           = 1
-  comparison_operator = "LessThanThreshold"
-  treat_missing_data  = "breaching"
+  rule {
+    id     = "waf-logs-retention"
+    status = "Enabled"
 
-  dimensions = {
-    HealthCheckId = aws_route53_health_check.primary[0].id
+    filter {}
+
+    expiration {
+      days = var.waf_log_retention_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = var.abort_incomplete_multipart_days
+    }
   }
 
-  alarm_actions = [aws_sns_topic.alert_us_east_1[0].arn]
-  ok_actions    = [aws_sns_topic.alert_us_east_1[0].arn]
+  depends_on = [aws_s3_bucket_versioning.waf_logs]
+}
 
-  tags = merge(module.naming.tier_tags["cmn"], {
-    Name = module.naming.names.cw_r53hc
+data "aws_iam_policy_document" "waf_logs" {
+  count = var.enable_waf_bucket ? 1 : 0
+
+  statement {
+    sid    = "AWSLogDeliveryAclCheck"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    actions   = ["s3:GetBucketAcl"]
+    resources = [aws_s3_bucket.waf_logs[0].arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:*"]
+    }
+  }
+
+  statement {
+    sid    = "AWSLogDeliveryWrite"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.waf_logs[0].arn}/AWSLogs/${data.aws_caller_identity.current.account_id}/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-acl"
+      values   = ["bucket-owner-full-control"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:logs:us-east-1:${data.aws_caller_identity.current.account_id}:*"]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "waf_logs" {
+  count    = var.enable_waf_bucket ? 1 : 0
+  provider = aws.us_east_1
+  bucket   = aws_s3_bucket.waf_logs[0].id
+  policy   = data.aws_iam_policy_document.waf_logs[0].json
+}
+
+# -----------------------------------------------------------------------------
+# 3. us-east-1 503 장애 공지 정적 페이지 버킷
+# - Versioning ON + 현재 버전 만료 금지 + 이전 버전 30일 정리
+# - 추후 CloudFront OAC 배포 ARN 생성 시 버킷 정책 추가 연결
+# -----------------------------------------------------------------------------
+resource "aws_s3_bucket" "notice" {
+  count    = var.enable_notice_bucket ? 1 : 0
+  provider = aws.us_east_1
+  bucket   = local.names["notice_s3"]
+
+  tags = merge(local.web_tags, {
+    Name = local.names["notice_s3"]
   })
 }
 
-# (선택) ALB 5xx 오류 급증 알람
-resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
-  count = var.enable_alb_5xx_alarm && var.alb_arn_suffix != "" ? 1 : 0
+resource "aws_s3_bucket_versioning" "notice" {
+  count    = var.enable_notice_bucket ? 1 : 0
+  provider = aws.us_east_1
+  bucket   = aws_s3_bucket.notice[0].id
 
-  alarm_name          = module.naming.names.cw_alb_5xx
-  alarm_description   = "ALB ELB 5xx error count exceeded threshold"
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HTTPCode_ELB_5XX_Count"
-  statistic           = "Sum"
-  period              = 60
-  evaluation_periods  = 3
-  threshold           = var.alb_5xx_threshold
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  treat_missing_data  = "notBreaching"
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
 
-  dimensions = {
-    LoadBalancer = var.alb_arn_suffix
+resource "aws_s3_bucket_server_side_encryption_configuration" "notice" {
+  count    = var.enable_notice_bucket ? 1 : 0
+  provider = aws.us_east_1
+  bucket   = aws_s3_bucket.notice[0].id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "notice" {
+  count    = var.enable_notice_bucket ? 1 : 0
+  provider = aws.us_east_1
+  bucket   = aws_s3_bucket.notice[0].id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "notice" {
+  count                                  = var.enable_notice_bucket ? 1 : 0
+  provider                               = aws.us_east_1
+  bucket                                 = aws_s3_bucket.notice[0].id
+  transition_default_minimum_object_size = "all_storage_classes_128K"
+
+  rule {
+    id     = "cleanup-noncurrent-notice-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.notice_noncurrent_retention_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = var.abort_incomplete_multipart_days
+    }
   }
 
-  alarm_actions = [aws_sns_topic.alert.arn]
-  ok_actions    = [aws_sns_topic.alert.arn]
+  rule {
+    id     = "cleanup-expired-delete-markers"
+    status = "Enabled"
 
-  tags = merge(module.naming.tier_tags["web"], {
-    Name = module.naming.names.cw_alb_5xx
-  })
+    filter {}
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.notice]
 }

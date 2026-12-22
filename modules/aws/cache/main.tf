@@ -1,69 +1,183 @@
-# [main.tf] 이 디렉터리의 핵심 리소스 정의
+# ElastiCache for Valkey: 세션(Spring Session Data Redis) + 캐시 (docs/db_rule.md 5장, docs/agent_infra_v2.md A4)
+# AWS 전용. GCP는 메모리 세션 + LB 어피니티, 캐시 없음
 
-# 모듈 입력 vpc_id로 기존 VPC를 조회 (CIDR 등 속성 참조용, 생성하지 않음)
-data "aws_vpc" "this" {
-  id = var.vpc_id
+# ---------------------------------------------------------------------------
+# 보안 그룹: 6379만 허용, 출발지는 EKS 노드 SG만 (SG 체이닝)
+# ---------------------------------------------------------------------------
+resource "aws_security_group" "this" {
+  name        = local.names.security_group
+  description = var.security_group_description
+  vpc_id      = var.vpc_id
+
+  tags = merge(local.tags, { Name = local.names.security_group })
 }
 
-# 캐시 노드를 프라이빗 앱 서브넷에만 배치하기 위한 서브넷 그룹
-resource "aws_elasticache_subnet_group" "this" {
-  name        = module.naming.names.redis_sng
-  description = "Private subnets for VetCore ElastiCache Valkey (Redis-compatible)"
-  subnet_ids  = var.private_app_subnet_ids
+resource "aws_vpc_security_group_ingress_rule" "from_sg" {
+  for_each = var.allowed_security_group_ids
 
-  tags = merge(module.naming.tier_tags["app"], {
-    Name = module.naming.names.redis_sng
-  })
-}
-
-# Redis 전용 보안그룹 (인라인 규칙 없이 별도 rule 리소스로 관리)
-resource "aws_security_group" "redis" {
-  name        = module.naming.names.redis_sg
-  description = "Allow Redis 6379 strictly from EKS security group"
-  vpc_id      = data.aws_vpc.this.id
-
-  tags = merge(module.naming.tier_tags["app"], {
-    Name = module.naming.names.redis_sg
-  })
-}
-
-# EKS 보안그룹에서 오는 트래픽만 허용 (최소 권한)
-resource "aws_vpc_security_group_ingress_rule" "from_eks" {
-  count = var.eks_cluster_security_group_id != "" ? 1 : 0
-
-  security_group_id            = aws_security_group.redis.id
-  description                  = "Redis 6379 from EKS cluster/node security group"
+  security_group_id            = aws_security_group.this.id
+  description                  = "valkey from ${each.key}"
   ip_protocol                  = "tcp"
-  from_port                    = 6379
-  to_port                      = 6379
-  referenced_security_group_id = var.eks_cluster_security_group_id
+  from_port                    = var.port
+  to_port                      = var.port
+  referenced_security_group_id = each.value
+
+  tags = merge(local.tags, { Name = "${local.names.security_group}-${each.key}" })
 }
 
-# Valkey 복제 그룹: 세션·애플리케이션 캐시 (전송/저장 암호화 설정 포함)
+# ---------------------------------------------------------------------------
+# 서브넷 그룹·파라미터 그룹
+# ---------------------------------------------------------------------------
+resource "aws_elasticache_subnet_group" "this" {
+  name        = local.names.subnet_group
+  description = local.names.subnet_group
+  subnet_ids  = var.cache_subnet_ids
+
+  tags = merge(local.tags, { Name = local.names.subnet_group })
+}
+
+resource "aws_elasticache_parameter_group" "this" {
+  name        = local.names.parameter_group
+  family      = var.parameter_group_family
+  description = "VetCore Valkey - keyspace events for Spring Session"
+
+  dynamic "parameter" {
+    for_each = local.parameters
+
+    content {
+      name  = parameter.key
+      value = parameter.value
+    }
+  }
+
+  tags = merge(local.tags, { Name = local.names.parameter_group })
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# ---------------------------------------------------------------------------
+# 슬로 로그 그룹
+# ---------------------------------------------------------------------------
+resource "aws_cloudwatch_log_group" "slowlog" {
+  name              = "/aws/elasticache/${local.names.replication_group}/slow-log"
+  retention_in_days = var.slowlog_retention_days
+
+  tags = merge(local.tags, { Name = "${local.names.replication_group}-slow-log" })
+}
+
+# ---------------------------------------------------------------------------
+# AUTH 토큰: ephemeral이라 state·plan에 값이 남지 않음.
+# write-only 속성은 *_wo_version이 바뀔 때만 전송되므로, 같은 apply 안에서
+# Valkey와 시크릿이 같은 토큰을 받는다. 교체는 auth_token_version을 올림
+# ---------------------------------------------------------------------------
+ephemeral "random_password" "auth" {
+  length  = 32
+  special = false # AUTH 토큰은 @ " / 를 쓸 수 없음
+}
+
+# ---------------------------------------------------------------------------
+# 복제 그룹 (클러스터 모드 끔, 기본 1 + 복제본, Multi-AZ 자동 장애 조치)
+# ---------------------------------------------------------------------------
 resource "aws_elasticache_replication_group" "this" {
-  replication_group_id       = module.naming.names.redis_session
-  description                = "VetCore session and application cache"
-  engine                     = "valkey"
-  engine_version             = var.redis_engine_version
-  node_type                  = var.redis_node_type
-  num_cache_clusters         = var.redis_num_cache_clusters
-  port                       = 6379
-  subnet_group_name          = aws_elasticache_subnet_group.this.name
-  security_group_ids         = [aws_security_group.redis.id]
-  at_rest_encryption_enabled = true
-  transit_encryption_enabled = true
+  replication_group_id = local.names.replication_group
+  description          = "VetCore session and cache (Valkey)"
 
-  tags = merge(module.naming.tier_tags["app"], {
-    Name = module.naming.names.redis_session
-  })
+  engine               = "valkey"
+  engine_version       = var.engine_version
+  node_type            = var.node_type
+  port                 = var.port
+  parameter_group_name = aws_elasticache_parameter_group.this.name
+
+  num_cache_clusters         = var.num_cache_clusters
+  automatic_failover_enabled = true
+  multi_az_enabled           = true
+
+  subnet_group_name  = aws_elasticache_subnet_group.this.name
+  security_group_ids = [aws_security_group.this.id]
+
+  at_rest_encryption_enabled = true
+  kms_key_id                 = var.kms_key_id
+  transit_encryption_enabled = true
+  transit_encryption_mode    = "required"
+
+  auth_token_wo              = ephemeral.random_password.auth.result
+  auth_token_wo_version      = var.auth_token_version
+  auth_token_update_strategy = var.auth_token_update_strategy
+
+  snapshot_retention_limit   = var.snapshot_retention_limit
+  snapshot_window            = var.snapshot_retention_limit > 0 ? var.snapshot_window : null
+  maintenance_window         = var.maintenance_window
+  auto_minor_version_upgrade = var.auto_minor_version_upgrade
+  apply_immediately          = var.apply_immediately
+
+  log_delivery_configuration {
+    destination      = aws_cloudwatch_log_group.slowlog.name
+    destination_type = "cloudwatch-logs"
+    log_format       = "json"
+    log_type         = "slow-log"
+  }
+
+  tags = merge(local.tags, { Name = local.names.replication_group })
+
+  lifecycle {
+    precondition {
+      condition     = length(local.names.replication_group) <= 40
+      error_message = "ElastiCache 복제 그룹 ID는 40자 이하여야 합니다 (modules/naming redis_session 확인)."
+    }
+  }
 }
 
-# 접속 정보 시크릿 껍데기만 생성 — 값은 콘솔 입력 후 ESO로 동기화 (state에 비밀값 미저장)
-resource "aws_secretsmanager_secret" "redis" {
-  name        = module.naming.names.aws_secret_redis
-  description = "ElastiCache Valkey (Redis-compatible) connection metadata for VetCore WAS (value entered in console)"
+# ---------------------------------------------------------------------------
+# 시크릿: 접속 정보 + 토큰. ESO가 EKS Secret vetcore-redis로 동기화
+# ---------------------------------------------------------------------------
+resource "aws_secretsmanager_secret" "this" {
+  name                    = local.names.secret
+  description             = "VetCore Valkey connection (VALKEY_HOST, VALKEY_PORT, VALKEY_PASSWORD), written by Terraform write-only"
+  recovery_window_in_days = var.secret_recovery_window_days
 
-  tags = merge(module.naming.tier_tags["app"], {
-    Name = module.naming.names.aws_secret_redis
+  tags = merge(local.tags, { Name = local.names.secret })
+}
+
+resource "aws_secretsmanager_secret_version" "this" {
+  secret_id = aws_secretsmanager_secret.this.id
+
+  # 키 이름 = 앱 환경변수 이름 (gitops envFrom 으로 그대로 주입, CONFIG_AND_SECRET_SPEC.md 2장)
+  secret_string_wo = jsonencode({
+    VALKEY_HOST     = aws_elasticache_replication_group.this.primary_endpoint_address
+    VALKEY_PORT     = tostring(var.port)
+    VALKEY_PASSWORD = ephemeral.random_password.auth.result
   })
+  secret_string_wo_version = var.auth_token_version
+
+  # 복제 그룹이 재생성되면 새 토큰·새 주소를 받으므로, 시크릿도 같은 apply 안에서 다시 씀
+  # (버전 숫자는 그대로라 이 설정이 없으면 시크릿에 이전 토큰·주소가 남음)
+  lifecycle {
+    replace_triggered_by = [aws_elasticache_replication_group.this.id]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# 알람
+# ---------------------------------------------------------------------------
+resource "aws_cloudwatch_metric_alarm" "this" {
+  for_each = local.alarm_metrics
+
+  alarm_name          = each.value.name
+  alarm_description   = each.value.desc
+  namespace           = "AWS/ElastiCache"
+  metric_name         = each.value.metric
+  dimensions          = { CacheClusterId = local.alarm_node_id }
+  statistic           = each.value.statistic
+  period              = 300
+  evaluation_periods  = each.value.periods
+  comparison_operator = each.value.comparison
+  threshold           = each.value.threshold
+  treat_missing_data  = "missing"
+
+  alarm_actions = local.alarm_actions
+  ok_actions    = local.alarm_actions
+
+  tags = merge(local.tags, { Name = each.value.name })
 }
