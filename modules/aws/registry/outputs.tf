@@ -1,13 +1,31 @@
-# [outputs.tf] 다른 모듈·운영자가 참조하는 출력값 (envs 루트에서 다른 모듈 입력으로 배선됨)
+# =============================================================================
+# modules/aws/registry — 출력값
+# - 앱 레포 CI(이미지 push)와 gitops(이미지 주소)에 넘길 값
+# =============================================================================
 
-# 컴포넌트별 ECR 저장소 URL 맵
+# 레포 URL: <계정>.dkr.ecr.<리전>.amazonaws.com/vetcore/web 형식. gitops values 의 image.repository 값
 output "repository_urls" {
-  description = "ECR repository URLs keyed by component (was, web)"
+  description = "ECR 레포 URL 맵 (web·was)"
   value       = { for k, r in aws_ecr_repository.this : k => r.repository_url }
 }
 
-# CI 이미지 푸시 역할 ARN (GitHub Actions에서 assume)
+output "repository_arns" {
+  description = "ECR 레포 ARN 맵 (web·was)"
+  value       = { for k, r in aws_ecr_repository.this : k => r.arn }
+}
+
+output "repository_names" {
+  description = "ECR 레포 이름 맵 (web·was)"
+  value       = { for k, r in aws_ecr_repository.this : k => r.name }
+}
+
+# 앱 레포 GitHub 변수(예: AWS_CI_PUSH_ROLE_ARN)에 넣어 aws-actions/configure-aws-credentials 의 role-to-assume 로 사용
 output "ci_push_role_arn" {
-  description = "IAM role ARN for CI image push"
+  description = "GitHub Actions ECR push 역할 ARN"
   value       = aws_iam_role.ci_push.arn
+}
+
+output "ci_push_role_name" {
+  description = "GitHub Actions ECR push 역할 이름"
+  value       = aws_iam_role.ci_push.name
 }

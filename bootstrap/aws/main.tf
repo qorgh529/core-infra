@@ -1,69 +1,51 @@
 # =============================================================================
 # bootstrap/aws — AWS 계정 토대 리소스 (0단계, 계정당 최초 1회 사람이 수동 apply)
-# - 만드는 것: ① Terraform 원격 state S3 버킷(+버전 관리·KMS 암호화·퍼블릭 차단·TLS 강제)
-#              ② state 전용 KMS 키·별칭
-#              ③ GitHub Actions OIDC 공급자
-#              ④ 읽기 전용 CI plan IAM 역할(+state 읽기·잠금 파일 전용 인라인 정책)
+# - 만드는 것: ① Terraform 원격 state S3 버킷(+버전 관리·SSE-S3(AES256) 암호화·퍼블릭 차단·TLS 강제)
+#              ② GitHub Actions OIDC 공급자
+#              ③ 읽기 전용 CI plan IAM 역할(+state 읽기 전용 인라인 정책)
 # - 왜 별도 루트인가: envs/aws-prod 의 backend "s3" 가 이 버킷을 전제로 하므로 먼저 있어야 하고,
 #   본 서비스 루트와 수명주기를 분리해 실수로 state 버킷이 삭제되는 것을 막기 위함
+# - 왜 CMK(KMS)를 쓰지 않는가: 부트캠프 프로젝트 범위에서 월 $1 고정비와 키 관리 복잡도를 줄이고,
+#   S3 기본 암호화(SSE-S3, AES256) + backend encrypt = true 로 무료 암호화 적용
 # - 이후 재적용은 OIDC 지문 변경·허용 레포 변경 같은 드문 경우에만 함
 # =============================================================================
 
-# [네이밍 모듈] 리소스 이름(names.*)·공통 태그(default_tags)·티어 태그(tier_tags)의 단일 소스
-# - common_variables.tf 공통 변수 7개 전달, 이 루트는 AWS 주 사이트이므로 cloud="aws"·dr_role="primary" 고정
+# [네이밍 모듈] 리소스 이름(module.naming.names.*)의 단일 소스
+# - common_variables.tf 공통 변수 11개를 그대로 전달 (cloud=aws, dr_role=primary 는 기본값)
+# - 태그는 tflint 검사를 위해 module 출력 대신 var.* 로 직접 붙임 (providers.tf·아래 locals 참고)
 module "naming" {
   source = "../../modules/naming"
 
   project       = var.project
-  cloud         = "aws"
   env           = var.env
-  dr_role       = "primary"
+  cloud         = var.cloud
+  dr_role       = var.dr_role
   team          = var.team
   owner         = var.owner
   cost_center   = var.cost_center
   managed_by    = var.managed_by
+  tier          = var.tier
   lifecycle_tag = var.lifecycle_tag
+  part          = var.part
 }
 
-# root_name: 이 모듈 식별자 (태그/설명에 출처 표시용)
 locals {
   # state 버킷 이름: 기본은 naming 모듈 이름, 전역 이름 충돌 시에만 접미사를 덧붙임
   state_bucket_name = var.state_bucket_suffix != "" ? "${module.naming.names.tfstate_s3}-${var.state_bucket_suffix}" : module.naming.names.tfstate_s3
 
-  # 리소스별 태그: tier=cmn(공통 계층)·lifecycle (provider default_tags 8개와 합쳐 필수 태그 10개)
-  resource_tags = module.naming.tier_tags["cmn"]
-}
-
-# -----------------------------------------------------------------------------
-# ① state 암호화 KMS 키
-# -----------------------------------------------------------------------------
-
-# state 파일에는 리소스 ID·속성값이 평문으로 들어가므로 AWS 관리형 키 대신 전용 고객 관리형 키로 암호화
-# - enable_key_rotation: 키 자료를 매년 자동 교체 (보안 기준)
-# - deletion_window_in_days = 30: 실수로 삭제 예약해도 30일 안에 취소 가능 (최대값)
-# - prevent_destroy: 키가 지워지면 기존 state 를 복호화할 수 없으므로 destroy 자체를 막음
-resource "aws_kms_key" "tfstate" {
-  description             = "KMS key for Terraform remote state bucket encryption"
-  deletion_window_in_days = 30
-  enable_key_rotation     = true
-
-  lifecycle {
-    prevent_destroy = true
+  # 리소스별 태그 (provider default_tags 9개 + 여기 3개 → 필수 태그 11개 충족)
+  # - tier·lifecycle: 필수 태그 중 provider 가 붙이지 않는 2개 (기본 cmn / permanent)
+  # - part = "cicd": 이 루트는 CI/CD 파트(⑤) 담당이므로 default_tags 의 part 를 덮어써
+  #   OpsNow 비용이 CI/CD 파트로 집계되게 함
+  resource_tags = {
+    tier      = var.tier
+    lifecycle = var.lifecycle_tag
+    part      = "cicd"
   }
-
-  tags = merge(local.resource_tags, {
-    Name = "${module.naming.prefix}-sec-cmn-kms-tfstate"
-  })
-}
-
-# 사람이 콘솔·CLI 에서 키를 알아보기 쉽게 붙이는 별칭 (alias/...-kms-tfstate)
-resource "aws_kms_alias" "tfstate" {
-  name          = module.naming.names.tfstate_kms_alias
-  target_key_id = aws_kms_key.tfstate.key_id
 }
 
 # -----------------------------------------------------------------------------
-# ② state S3 버킷과 보호 설정
+# ① state S3 버킷과 보호 설정
 # -----------------------------------------------------------------------------
 
 # 모든 AWS 루트의 state·tfvars(Tier 2·3)를 보관하는 버킷
@@ -90,17 +72,15 @@ resource "aws_s3_bucket_versioning" "tfstate" {
   }
 }
 
-# 기본 암호화: 위 KMS 키로 모든 객체를 SSE-KMS 암호화
-# - bucket_key_enabled: 객체마다 KMS 를 호출하지 않고 버킷 키를 써서 KMS 요청 비용 절감
+# 기본 암호화: CMK(KMS)를 쓰지 않고 S3 관리형 암호화(SSE-S3, AES256, 무료)를 기본 적용
+# - backend.tf 의 encrypt = true 와 일치시켜 업로드 시 헤더·버킷 설정이 어긋나지 않게 함
 resource "aws_s3_bucket_server_side_encryption_configuration" "tfstate" {
   bucket = aws_s3_bucket.tfstate.id
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.tfstate.arn
+      sse_algorithm = "AES256"
     }
-    bucket_key_enabled = true
   }
 }
 
@@ -145,6 +125,40 @@ resource "aws_s3_bucket_policy" "tfstate" {
   policy = data.aws_iam_policy_document.tfstate_tls_only.json
 }
 
+# 수명주기: 현재 버전(terraform.tfstate)은 유지하고 이전 버전(.tflock·과거 state)과 삭제 마커만 정리
+resource "aws_s3_bucket_lifecycle_configuration" "tfstate" {
+  bucket                                 = aws_s3_bucket.tfstate.id
+  transition_default_minimum_object_size = "all_storage_classes_128K"
+
+  rule {
+    id     = "cleanup-noncurrent-and-incomplete-multipart"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.tfstate_noncurrent_retention_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = var.abort_incomplete_multipart_days
+    }
+  }
+
+  rule {
+    id     = "cleanup-expired-object-delete-markers"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.tfstate]
+}
+
 # -----------------------------------------------------------------------------
 # ③ GitHub Actions OIDC 공급자
 # -----------------------------------------------------------------------------
@@ -179,7 +193,6 @@ resource "aws_iam_role" "ci_plan" {
   })
 }
 
-# CI plan 역할 신뢰 정책 문서 (GitHub OIDC 토큰의 aud·sub 조건 검사)
 data "aws_iam_policy_document" "ci_plan_assume" {
   statement {
     effect  = "Allow"
@@ -220,23 +233,16 @@ resource "aws_iam_role_policy_attachment" "ci_plan_readonly" {
 }
 
 # state 버킷 전용 최소 권한 (거버넌스 1.2·3.5)
-# - ReadStateAndTfvars: state·tfvars 객체 읽기
+# - ReadStateAndTfvars: state·tfvars 객체 읽기 전용
 # - .tflock 쓰기·삭제 권한 없음: CI plan 은 -lock=false 로 읽기 전용 실행하므로 PutObject/DeleteObject 를 제거해
 #   사람이 apply 중일 때 잡은 잠금 파일을 CI 가 덮어쓰거나 지우는 일을 원천 차단 (state 도 수정 불가)
-# - KmsDecryptState: SSE-KMS 로 암호화된 state·tfvars 복호화만 (잠금 파일을 안 쓰므로 GenerateDataKey 불필요)
+# - CMK(KMS) 미사용(SSE-S3)이므로 별도 KMS 복호화 권한 불필요
 data "aws_iam_policy_document" "ci_plan_state_lock" {
   statement {
     sid       = "ReadStateAndTfvars"
     effect    = "Allow"
     actions   = ["s3:ListBucket", "s3:GetObject"]
     resources = [aws_s3_bucket.tfstate.arn, "${aws_s3_bucket.tfstate.arn}/*"]
-  }
-
-  statement {
-    sid       = "KmsDecryptState"
-    effect    = "Allow"
-    actions   = ["kms:Decrypt", "kms:DescribeKey"]
-    resources = [aws_kms_key.tfstate.arn]
   }
 }
 

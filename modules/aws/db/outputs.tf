@@ -1,61 +1,49 @@
-# [outputs.tf] 다른 모듈·운영자가 참조하는 출력값 (envs 루트에서 다른 모듈 입력으로 배선됨)
-
-# RDS 인스턴스 식별자
-output "rds_identifier" {
-  description = "RDS instance identifier"
-  value       = aws_db_instance.this.identifier
+output "instance_identifier" {
+  description = "RDS 인스턴스 식별자"
+  value       = aws_db_instance.primary.identifier
 }
 
-# RDS 엔드포인트(host:port)
-output "rds_endpoint" {
-  description = "RDS endpoint (host:port)"
-  value       = aws_db_instance.this.endpoint
+output "instance_arn" {
+  description = "RDS 인스턴스 ARN"
+  value       = aws_db_instance.primary.arn
 }
 
-# RDS 호스트명
-output "rds_address" {
-  description = "RDS hostname"
-  value       = aws_db_instance.this.address
+output "address" {
+  description = "RDS 엔드포인트 주소 (포트 제외). 앱 MYSQL_URL에 사용"
+  value       = aws_db_instance.primary.address
 }
 
-# RDS 포트
-output "rds_port" {
-  description = "RDS port"
-  value       = aws_db_instance.this.port
+output "port" {
+  description = "RDS 포트"
+  value       = aws_db_instance.primary.port
 }
 
-# RDS 보안그룹 ID
-output "rds_security_group_id" {
-  description = "RDS security group ID"
-  value       = aws_security_group.rds.id
+output "security_group_id" {
+  description = "RDS 보안 그룹 ID"
+  value       = local.security_group_id
 }
 
-# RDS KMS 키 ARN
-output "rds_kms_key_arn" {
-  description = "RDS KMS key ARN"
-  value       = aws_kms_key.rds.arn
+output "subnet_group_name" {
+  description = "DB 서브넷 그룹 이름"
+  value       = aws_db_subnet_group.this.name
 }
 
-# 앱 DB 시크릿 ARN (ESO 참조)
-output "db_app_secret_arn" {
-  description = "Secrets Manager ARN for application DB credentials"
-  value       = aws_secretsmanager_secret.db_app.arn
+output "parameter_group_name" {
+  description = "DB 파라미터 그룹 이름"
+  value       = aws_db_parameter_group.this.name
 }
 
-# 메일 시크릿 ARN
-output "mail_secret_arn" {
-  description = "Secrets Manager ARN for mail credentials"
-  value       = aws_secretsmanager_secret.mail.arn
+output "master_user_secret_arn" {
+  description = "RDS가 관리하는 마스터 암호 시크릿 ARN (manage_master_user_password = false면 null)"
+  value       = try(aws_db_instance.primary.master_user_secret[0].secret_arn, null)
 }
 
-# DMS 복제 시크릿 ARN
-output "db_repl_secret_arn" {
-  description = "Secrets Manager ARN for DMS replication credentials"
-  value       = aws_secretsmanager_secret.db_repl.arn
+output "error_log_group_name" {
+  description = "에러 로그 그룹 이름"
+  value       = aws_cloudwatch_log_group.error.name
 }
 
-# remote_write 자격증명 시크릿 ARN
-output "monitoring_remote_write_secret_arn" {
-  description = "Secrets Manager ARN for Prometheus Agent remote_write credentials"
-  value       = aws_secretsmanager_secret.monitoring_remote_write.arn
+output "slowquery_log_group_name" {
+  description = "슬로 쿼리 로그 그룹 이름"
+  value       = aws_cloudwatch_log_group.slowquery.name
 }

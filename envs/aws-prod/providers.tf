@@ -1,21 +1,43 @@
-# [providers.tf] 프로바이더 설정 — 리전/프로젝트와 기본 태그(라벨)를 모든 리소스에 자동 적용
+# =============================================================================
+# envs/aws-prod — AWS provider 설정
+# =============================================================================
 
-# AWS 프로바이더: 리전 지정 + default_tags로 모든 리소스에 공통 태그 자동 부착
+# [기본 provider] 서울 리전(var.aws_region) 리소스용
+# - default_tags: 필수 태그 11개 중 9개를 모든 AWS 리소스에 자동 부착 (tier·lifecycle 은 리소스별)
+# - module.naming.default_tags 대신 var.* 로 만든 local.default_tags 를 쓰는 이유:
+#   tflint 는 module 출력값을 평가하지 못해 aws_resource_missing_tags 가 기본 태그를 보지 못함
+#   (정상 리소스가 실패하거나 검사를 건너뜀). 값은 modules/naming 의 default_tags 와 같음
 provider "aws" {
   region = var.aws_region
 
   default_tags {
-    tags = module.naming.default_tags
+    tags = local.default_tags
   }
 }
 
-# Route 53 헬스체크 CloudWatch 메트릭은 us-east-1에만 게시됨 (modules/aws/traffic에 전달)
-# AWS 프로바이더: 리전 지정 + default_tags로 모든 리소스에 공통 태그 자동 부착
+# [us-east-1 별칭 provider]
+# - 왜 us-east-1 인가: CloudFront 용 WAF 로그 버킷·ACM 인증서·503 공지 버킷·Route 53 헬스체크 지표 등
+#   글로벌 서비스 관련 리소스는 us-east-1 에서만 만들거나 조회할 수 있음
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
 
   default_tags {
-    tags = module.naming.default_tags
+    tags = local.default_tags
+  }
+}
+
+# provider 기본 태그 9개 (두 provider 공용). 값은 modules/naming 의 default_tags 와 같음
+locals {
+  default_tags = {
+    project     = var.project
+    env         = var.env
+    cloud       = var.cloud
+    dr_role     = var.dr_role
+    team        = var.team
+    owner       = var.owner
+    cost_center = var.cost_center
+    managed_by  = var.managed_by
+    part        = var.part
   }
 }

@@ -1,296 +1,305 @@
-# [outputs.tf] 다른 모듈·운영자가 참조하는 출력값 (envs 루트에서 다른 모듈 입력으로 배선됨)
+# 모듈 출력을 <모듈명>_<출력명> 으로 다시 내보냄 (AGENTS A4). 민감 값은 sensitive = true
 
-# 컴포넌트별 ECR 저장소 URL 맵
-output "registry_repository_urls" {
-  description = "ECR repository URLs keyed by component (was, web)"
-  value       = module.registry.repository_urls
-}
-
-# CI 이미지 푸시 역할 ARN (GitHub Actions에서 assume)
-output "registry_ci_push_role_arn" {
-  description = "IAM role ARN for CI image push"
-  value       = module.registry.ci_push_role_arn
-}
-
-# VPC ID
 output "vpc_vpc_id" {
-  description = "VPC ID"
+  description = "gitops: LBC vpcId"
   value       = module.vpc.vpc_id
 }
 
-# 퍼블릭 서브넷 ID 목록
+output "vpc_vpc_cidr" {
+  value = module.vpc.vpc_cidr
+}
+
 output "vpc_public_subnet_ids" {
-  description = "Public subnet IDs"
-  value       = module.vpc.public_subnet_ids
+  value = module.vpc.public_subnet_ids
 }
 
-# 프라이빗 앱 서브넷 ID 목록
 output "vpc_private_app_subnet_ids" {
-  description = "Private EKS/app subnet IDs"
-  value       = module.vpc.private_app_subnet_ids
+  value = module.vpc.private_app_subnet_ids
 }
 
-# 프라이빗 DB 서브넷 ID 목록
 output "vpc_private_db_subnet_ids" {
-  description = "Private DB subnet IDs"
-  value       = module.vpc.private_db_subnet_ids
+  value = module.vpc.private_db_subnet_ids
 }
 
-# 프라이빗 라우트 테이블 ID (aws/vpn 입력)
-output "vpc_private_route_table_id" {
-  description = "Private route table ID"
-  value       = module.vpc.private_route_table_id
+output "vpc_private_route_table_ids" {
+  description = "앱 서브넷 라우팅 테이블 (2a, 2c). VPN 라우트 전파 대상"
+  value       = module.vpc.private_route_table_ids
 }
 
-# VGW ID (aws/vpn 입력)
-output "vpc_vpn_gateway_id" {
-  description = "Virtual Private Gateway ID"
-  value       = module.vpc.vpn_gateway_id
+output "vpc_db_route_table_id" {
+  value = module.vpc.db_route_table_id
 }
 
-# 관리 EC2 ID (SSM 접속 대상)
-output "vpc_mgmt_ec2_instance_id" {
-  description = "Private management EC2 instance ID (SSM Session Manager)"
-  value       = module.vpc.mgmt_ec2_instance_id
+output "vpc_nat_public_ips" {
+  value = module.vpc.nat_public_ips
 }
 
-# DNS Firewall 규칙 그룹 ID (리허설 시 수동 연결)
-output "vpc_dns_firewall_rule_group_id" {
-  description = "Route 53 Resolver DNS Firewall rule group ID (associated manually during DR rehearsal)"
-  value       = module.vpc.dns_firewall_rule_group_id
+output "vpc_mgmt_sg_id" {
+  value = module.vpc.mgmt_sg_id
 }
 
-# VPN 연결 ID 목록
+output "vpc_mgmt_iam_role_arn" {
+  value = module.vpc.mgmt_iam_role_arn
+}
+
+output "vpc_mgmt_instance_profile_name" {
+  value = module.vpc.mgmt_instance_profile_name
+}
+
+output "vpc_mgmt_instance_id" {
+  description = "aws ssm start-session --target <이 값>"
+  value       = module.vpc.mgmt_instance_id
+}
+
+output "vpc_mgmt_private_ip" {
+  value = module.vpc.mgmt_private_ip
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/iam · eks · pod-identity (eks·pod_identity 는 Phase 1 에서 null)
+# -----------------------------------------------------------------------------
+output "eks_cluster_name" {
+  description = "gitops: karpenter settings.clusterName, LBC clusterName"
+  value       = one(module.eks[*].cluster_name)
+}
+
+output "eks_cluster_arn" {
+  value = one(module.eks[*].cluster_arn)
+}
+
+output "eks_cluster_endpoint" {
+  value = one(module.eks[*].cluster_endpoint)
+}
+
+output "eks_cluster_security_group_id" {
+  description = "EKS 클러스터 SG (modules/aws/db, cache 인바운드 허용 대상)"
+  value       = one(module.eks[*].cluster_security_group_id)
+}
+
+output "eks_application_log_group_name" {
+  description = "gitops: aws-for-fluent-bit cloudWatchLogs.logGroupName"
+  value       = one(module.eks[*].application_log_group_name)
+}
+
+output "eks_karpenter_interruption_queue_name" {
+  description = "gitops: karpenter settings.interruptionQueue"
+  value       = one(module.eks[*].karpenter_interruption_queue_name)
+}
+
+output "iam_karpenter_node_role_name" {
+  description = "gitops: EC2NodeClass.spec.role"
+  value       = module.iam.karpenter_node_role_name
+}
+
+output "pod_identity_role_arns" {
+  description = "Pod Identity 역할 ARN 7종"
+  value       = one(module.pod_identity[*].role_arns)
+}
+
+output "pod_identity_db_backup_role_arn" {
+  description = "GCP modules/gcp/db 의 AWS WIF 신뢰 대상"
+  value       = one(module.pod_identity[*].db_backup_role_arn)
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/traffic — S3 버킷 (통합 로그, WAF 로그, 503 공지)
+# -----------------------------------------------------------------------------
+output "traffic_logs_bucket_name" {
+  description = "서울 통합 로그 S3 버킷 이름"
+  value       = module.traffic.logs_bucket_name
+}
+
+output "traffic_logs_bucket_arn" {
+  description = "서울 통합 로그 S3 버킷 ARN"
+  value       = module.traffic.logs_bucket_arn
+}
+
+output "traffic_waf_logs_bucket_name" {
+  description = "us-east-1 CloudFront WAF 로그 S3 버킷 이름"
+  value       = module.traffic.waf_logs_bucket_name
+}
+
+output "traffic_waf_logs_bucket_arn" {
+  description = "us-east-1 CloudFront WAF 로그 S3 버킷 ARN"
+  value       = module.traffic.waf_logs_bucket_arn
+}
+
+output "traffic_notice_bucket_name" {
+  description = "us-east-1 503 정적 공지 페이지 S3 버킷 이름"
+  value       = module.traffic.notice_bucket_name
+}
+
+output "traffic_notice_bucket_arn" {
+  description = "us-east-1 503 정적 공지 페이지 S3 버킷 ARN"
+  value       = module.traffic.notice_bucket_arn
+}
+
+output "traffic_health_check_alarm_id" {
+  description = "알람용 Route 53 헬스체크 ID (⑤ us-east-1 CloudWatch 알람 대상)"
+  value       = module.traffic.health_check_alarm_id
+}
+
+output "traffic_health_check_failover_id" {
+  description = "전환용 Route 53 헬스체크 ID (apex Primary 부착, 항상 disabled)"
+  value       = module.traffic.health_check_failover_id
+}
+
+output "traffic_dr_failover_active" {
+  description = "현재 전환 상태 (true 면 apex → GCP)"
+  value       = module.traffic.dr_failover_active
+}
+
+output "db_address" {
+  description = "gitops: MYSQL_URL 호스트 (jdbc:mysql://<address>:3306/vetcore)"
+  value       = module.db.address
+}
+
+output "db_port" {
+  value = module.db.port
+}
+
+output "db_security_group_id" {
+  value = module.db.security_group_id
+}
+
+output "db_master_user_secret_arn" {
+  description = "RDS 가 관리하는 마스터 암호 시크릿 (rds!db-…, 7일 자동 교체)"
+  value       = module.db.master_user_secret_arn
+}
+
+output "cache_primary_endpoint_address" {
+  description = "gitops: VALKEY_HOST"
+  value       = module.cache.primary_endpoint_address
+}
+
+output "cache_port" {
+  value = module.cache.port
+}
+
+output "cache_security_group_id" {
+  value = module.cache.security_group_id
+}
+
+output "cache_secret_arn" {
+  description = "vetcore/prod/redis (VALKEY_HOST, VALKEY_PORT, VALKEY_PASSWORD). ESO 동기화 대상"
+  value       = module.cache.secret_arn
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/edge — 인증서·ALB SG·CloudFront
+# -----------------------------------------------------------------------------
+output "edge_acm_alb_certificate_arn" {
+  description = "ALB 인증서 ARN (서울). LBC 가 Ingress tls.hosts 로 자동 탐색"
+  value       = module.edge.acm_alb_certificate_arn
+}
+
+output "edge_acm_cf_certificate_arn" {
+  description = "CloudFront 인증서 ARN (us-east-1)"
+  value       = module.edge.acm_cf_certificate_arn
+}
+
+output "edge_alb_security_group_name" {
+  description = "gitops Ingress alb.ingress.kubernetes.io/security-groups 값"
+  value       = module.edge.alb_security_group_name
+}
+
+output "edge_cloudfront_distribution_id" {
+  description = "CloudFront 배포 ID (edge_create_cloudfront = false 면 null)"
+  value       = module.edge.cloudfront_distribution_id
+}
+
+output "edge_cloudfront_domain_name" {
+  description = "CloudFront 기본 도메인"
+  value       = module.edge.cloudfront_domain_name
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/registry — ECR·CI push 역할
+# -----------------------------------------------------------------------------
+# gitops values 의 image.repository 값 (키: web·was)
+output "registry_repository_urls" {
+  description = "ECR 레포 URL 맵 (web·was)"
+  value       = module.registry.repository_urls
+}
+
+output "registry_repository_arns" {
+  description = "ECR 레포 ARN 맵 (web·was)"
+  value       = module.registry.repository_arns
+}
+
+# 앱 레포 GitHub 변수 AWS_CI_PUSH_ROLE_ARN 에 넣을 값 (configure-aws-credentials 의 role-to-assume)
+output "registry_ci_push_role_arn" {
+  description = "GitHub Actions ECR push 역할 ARN"
+  value       = module.registry.ci_push_role_arn
+}
+
+output "edge_ops_zone_id" {
+  description = "PHZ ops.<도메인> ID"
+  value       = module.edge.ops_zone_id
+}
+
+output "edge_alb_ops_name" {
+  description = "gitops 운영 Ingress load-balancer-name 값"
+  value       = module.edge.alb_ops_name
+}
+
+output "edge_alb_ops_security_group_name" {
+  description = "gitops 운영 Ingress security-groups 값"
+  value       = module.edge.alb_ops_security_group_name
+}
+
+output "traffic_cloudtrail_arn" {
+  description = "CloudTrail 트레일 ARN"
+  value       = module.traffic.cloudtrail_arn
+}
+
+output "edge_waf_web_acl_arn" {
+  description = "CloudFront WAF Web ACL ARN (us-east-1)"
+  value       = module.edge.waf_web_acl_arn
+}
+
+output "edge_waf_mode" {
+  description = "CloudFront WAF 모드 (count / block)"
+  value       = module.edge.waf_mode
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/vpn
+# -----------------------------------------------------------------------------
+
+output "vpn_vpn_gateway_id" {
+  value = module.vpn.vpn_gateway_id
+}
+
 output "vpn_vpn_connection_ids" {
-  description = "AWS Site-to-Site VPN connection IDs"
-  value       = var.enable_vpn ? module.vpn[0].vpn_connection_ids : []
+  value = module.vpn.vpn_connection_ids
 }
 
-# AWS 터널 외부 IP 목록 (gcp/vpn 2단계 입력)
-output "vpn_tunnel_addresses" {
-  description = "Ordered list of AWS VPN tunnel outside IP addresses for GCP stage 2"
-  value       = var.enable_vpn ? module.vpn[0].tunnel_addresses : []
+# GCP 로 넘길 값: envs/gcp-prod 버킷 tfvars 의 vpn_aws_tunnels (PSK 는 들어 있지 않음)
+output "vpn_tunnels_for_gcp" {
+  value = module.vpn.tunnels_for_gcp
 }
 
-# 터널 PSK 목록 (민감값, gcp/vpn 2단계 TF_VAR 입력)
-output "vpn_tunnel_psks" {
-  description = "Ordered list of VPN tunnel pre-shared keys for GCP stage 2 (pass via TF_VAR, never commit)"
-  value       = var.enable_vpn ? module.vpn[0].tunnel_psks : []
-  sensitive   = true
+# -----------------------------------------------------------------------------
+# Amazon Athena 운영 로그 분석 (athena-ops.tf)
+# -----------------------------------------------------------------------------
+
+output "athena_ops_workgroup_name" {
+  description = "운영 로그 분석 전용 Athena Workgroup 이름 (쿼리당 1GB 스캔 상한 강제)"
+  value       = aws_athena_workgroup.ops.name
 }
 
-# 퍼블릭 Hosted Zone ID (aws/traffic 입력)
-output "edge_route53_zone_id" {
-  description = "Route 53 public hosted zone ID"
-  value       = module.edge.route53_zone_id
+output "athena_ops_glue_database_name" {
+  description = "ALB · CloudFront WAF · CloudTrail 로그 테이블이 등록된 Glue Database 이름"
+  value       = aws_glue_catalog_database.ops_logs.name
 }
 
-# 레지스트라 NS 위임에 등록할 네임서버
-output "edge_route53_name_servers" {
-  description = "Route 53 name servers for registrar NS delegation"
-  value       = module.edge.route53_name_servers
+output "athena_ops_results_bucket_name" {
+  description = "Athena 쿼리 결과 CSV 저장 전용 S3 버킷 이름 (14일 Lifecycle 자동 삭제)"
+  value       = aws_s3_bucket.athena_results.bucket
 }
 
-# origin.<domain> 인증서 ARN (ALB Ingress에 사용)
-output "edge_origin_acm_certificate_arn" {
-  description = "Validated regional ACM certificate ARN for origin.<domain>"
-  value       = module.edge.origin_acm_certificate_arn
-}
-
-# CloudFront용 ALB SG ID (LBC Ingress 어노테이션에 사용)
-output "edge_alb_cf_security_group_id" {
-  description = "ALB CloudFront/VPC-Origin security group ID"
-  value       = module.edge.alb_cf_security_group_id
-}
-
-# Route 53 헬스체크용 ALB SG ID
-output "edge_alb_r53hc_security_group_id" {
-  description = "ALB Route 53 health check security group ID"
-  value       = module.edge.alb_r53hc_security_group_id
-}
-
-# EKS 클러스터 역할 ARN (클러스터 수동 생성 시 입력)
-output "iam_eks_cluster_role_arn" {
-  description = "IAM role ARN for manual EKS cluster creation"
-  value       = module.iam.eks_cluster_role_arn
-}
-
-# system MNG 노드 역할 ARN
-output "iam_eks_node_role_arn" {
-  description = "IAM role ARN for EKS managed node group (system)"
-  value       = module.iam.eks_node_role_arn
-}
-
-# Karpenter 노드 역할 ARN (pod-identity 입력)
-output "iam_karpenter_node_role_arn" {
-  description = "IAM role ARN for Karpenter-provisioned EC2 nodes"
-  value       = module.iam.karpenter_node_role_arn
-}
-
-# Karpenter EC2NodeClass 인스턴스 프로파일 이름
-output "iam_karpenter_node_instance_profile_name" {
-  description = "IAM instance profile name for Karpenter EC2NodeClass"
-  value       = module.iam.karpenter_node_instance_profile_name
-}
-
-# Karpenter 중단 SQS 이름 (Helm 값 settings.interruptionQueue)
-output "iam_karpenter_interruption_queue_name" {
-  description = "SQS queue name for Karpenter interruption handling"
-  value       = module.iam.karpenter_interruption_queue_name
-}
-
-# Karpenter 중단 SQS ARN (pod-identity 입력)
-output "iam_karpenter_interruption_queue_arn" {
-  description = "SQS queue ARN for Karpenter interruption handling"
-  value       = module.iam.karpenter_interruption_queue_arn
-}
-
-# 컴포넌트별 Pod Identity 역할 ARN 맵
-output "pod_identity_pod_identity_role_arns" {
-  description = "Map of EKS Pod Identity IAM role ARNs keyed by component (lbc, karpenter, eso, db_backup, monitoring, fluent_bit)"
-  value       = try(module.pod_identity[0].pod_identity_role_arns, null)
-}
-
-# 컴포넌트별 Pod Identity 연결 ID 맵
-output "pod_identity_pod_identity_association_ids" {
-  description = "Map of EKS Pod Identity association IDs keyed by component"
-  value       = try(module.pod_identity[0].pod_identity_association_ids, null)
-}
-
-# Karpenter 노드 액세스 엔트리 ARN
-output "pod_identity_karpenter_access_entry_arn" {
-  description = "EKS Access Entry ARN for Karpenter EC2 nodes"
-  value       = try(module.pod_identity[0].karpenter_access_entry_arn, null)
-}
-
-# RDS 인스턴스 식별자
-output "db_rds_identifier" {
-  description = "RDS instance identifier"
-  value       = module.db.rds_identifier
-}
-
-# RDS 엔드포인트(host:port)
-output "db_rds_endpoint" {
-  description = "RDS endpoint (host:port)"
-  value       = module.db.rds_endpoint
-}
-
-# RDS 호스트명
-output "db_rds_address" {
-  description = "RDS hostname"
-  value       = module.db.rds_address
-}
-
-# RDS 포트
-output "db_rds_port" {
-  description = "RDS port"
-  value       = module.db.rds_port
-}
-
-# RDS 보안그룹 ID
-output "db_rds_security_group_id" {
-  description = "RDS security group ID"
-  value       = module.db.rds_security_group_id
-}
-
-# RDS KMS 키 ARN
-output "db_rds_kms_key_arn" {
-  description = "RDS KMS key ARN"
-  value       = module.db.rds_kms_key_arn
-}
-
-# 앱 DB 시크릿 ARN (ESO 참조)
-output "db_db_app_secret_arn" {
-  description = "Secrets Manager ARN for application DB credentials"
-  value       = module.db.db_app_secret_arn
-}
-
-# 메일 시크릿 ARN
-output "db_mail_secret_arn" {
-  description = "Secrets Manager ARN for mail credentials"
-  value       = module.db.mail_secret_arn
-}
-
-# DMS 복제 시크릿 ARN
-output "db_db_repl_secret_arn" {
-  description = "Secrets Manager ARN for DMS replication credentials"
-  value       = module.db.db_repl_secret_arn
-}
-
-# remote_write 자격증명 시크릿 ARN
-output "db_monitoring_remote_write_secret_arn" {
-  description = "Secrets Manager ARN for Prometheus Agent remote_write credentials"
-  value       = module.db.monitoring_remote_write_secret_arn
-}
-
-# Valkey primary 엔드포인트
-output "cache_redis_primary_endpoint" {
-  description = "ElastiCache Valkey(Redis 호환) primary endpoint address"
-  value       = module.cache.redis_primary_endpoint
-}
-
-# Valkey 포트
-output "cache_redis_port" {
-  description = "ElastiCache Valkey(Redis 호환) port"
-  value       = module.cache.redis_port
-}
-
-# Valkey 보안그룹 ID
-output "cache_redis_security_group_id" {
-  description = "ElastiCache Valkey(Redis 호환) security group ID"
-  value       = module.cache.redis_security_group_id
-}
-
-# Redis 시크릿 ARN
-output "cache_redis_secret_arn" {
-  description = "Secrets Manager ARN for Redis entry"
-  value       = module.cache.redis_secret_arn
-}
-
-# CloudFront용 us-east-1 인증서 ARN
-output "traffic_cloudfront_acm_certificate_arn" {
-  description = "Validated us-east-1 ACM certificate ARN for CloudFront"
-  value       = module.traffic.cloudfront_acm_certificate_arn
-}
-
-# CloudFront 도메인 (미생성 시 null)
-output "traffic_cloudfront_distribution_domain_name" {
-  description = "CloudFront distribution domain name (null when enable_cloudfront = false)"
-  value       = module.traffic.cloudfront_distribution_domain_name
-}
-
-# CloudFront VPC Origin ID 출력
-output "traffic_cloudfront_vpc_origin_id" {
-  description = "CloudFront VPC Origin ID"
-  value       = module.traffic.cloudfront_vpc_origin_id
-}
-
-# Primary 헬스체크 ID
-output "traffic_primary_health_check_id" {
-  description = "Route 53 primary health check ID"
-  value       = module.traffic.primary_health_check_id
-}
-
-# 리전 SNS 알림 토픽 ARN (aws/db·vpn 입력)
-output "traffic_sns_alert_topic_arn" {
-  description = "Regional SNS alert topic ARN (pass to modules/aws/db and modules/aws/vpn sns_topic_arn)"
-  value       = module.traffic.sns_alert_topic_arn
-}
-
-# us-east-1 SNS 알림 토픽 ARN
-output "traffic_sns_alert_topic_us_east_1_arn" {
-  description = "us-east-1 SNS alert topic ARN for Route 53 health check alarms"
-  value       = module.traffic.sns_alert_topic_us_east_1_arn
-}
-
-# Grafana CloudWatch 읽기 Pod Identity 역할 ARN
-output "pod_identity_monitoring_role_arn" {
-  description = "EKS Pod Identity IAM role ARN for Grafana CloudWatch ReadOnly"
-  value       = try(module.pod_identity[0].monitoring_role_arn, null)
-}
-
-# Fluent Bit Pod Identity 역할 ARN
-output "pod_identity_fluent_bit_role_arn" {
-  description = "EKS Pod Identity IAM role ARN for Fluent Bit CloudWatch Logs write"
-  value       = try(module.pod_identity[0].fluent_bit_role_arn, null)
+output "athena_ops_console_url" {
+  description = "AWS Athena 쿼리 편집기 콘솔 바로가기 URL"
+  value       = "https://${var.aws_region}.console.aws.amazon.com/athena/home?region=${var.aws_region}#/query-editor"
 }

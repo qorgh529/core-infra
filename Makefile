@@ -1,5 +1,5 @@
 # =============================================================================
-# VetCore 인프라 Makefile
+# VetCore Infra Makefile
 # - 로컬 검증(fmt/validate/tflint)과 읽기 전용 plan 실행을 돕는 헬퍼
 # - terraform apply 타깃은 v0.3/v0.4 규칙에 따라 의도적으로 제공하지 않음
 #   (apply는 항상 사람이 직접 수동 실행)
@@ -11,19 +11,29 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 # tfstate/tfvars 보관 버킷 (?= 이므로 환경변수·명령행으로 덮어쓰기 가능)
-AWS_STATE_BUCKET ?= vetcore-aws-prod-sec-cmn-s3-tfstate
-GCP_STATE_BUCKET ?= vetcore-gcp-prod-sec-cmn-gcs-tfstate
+AWS_STATE_BUCKET ?= vetcore-aws-prod-sec-cmn-s3-tfstate-kdt5aws2
+GCP_STATE_BUCKET ?= vetcore-gcp-prod-sec-cmn-gcs-tfstate-kdt5aws2
 
+# 4 roots: bootstrap (per cloud) + one env root per cloud calling modules/<cloud>/*
 # 검증·tflint 대상 Terraform 루트 디렉터리 4개
 ROOT_DIRS := bootstrap/aws bootstrap/gcp envs/aws-prod envs/gcp-prod
 
+# tflint 를 단독으로 한 번 더 돌릴 Child Module 폴더 (.tf 없는 폴더는 SKIP)
+# - 루트에서 검사하면 모듈 안 var.* 태그를 건너뛰어 태그 누락을 못 잡음 (modules/aws/vpc/README.md "태그")
+MODULE_DIRS := $(sort $(wildcard modules/aws/* modules/gcp/*))
+
+# Every file holding the shared common variables (roots + child modules)
 # 공통 변수 파일 목록 (check-common-vars에서 내용 동일 여부 비교)
 # - modules/naming/common_variables.tf 포함: 모든 루트가 호출하는 naming 모듈도 같은 공통 변수를
 #   받으므로, 여기만 따로 수정돼 태그·이름이 어긋나는 것을 해시 비교로 잡기 위함 (PR #7 리뷰 ⑤)
 COMMON_VAR_FILES := $(wildcard bootstrap/*/common_variables.tf envs/*/common_variables.tf modules/aws/*/common_variables.tf modules/gcp/*/common_variables.tf modules/naming/common_variables.tf)
 
+# PHASE=1 -> enable_cluster_resources=false (base resources before clusters are up)
+# PHASE=2 -> enable_cluster_resources=true (after EKS/GKE clusters are provisioned via Terraform & running)
 # PHASE=1: 클러스터 미기동·기반 리소스 단계 / PHASE=2: EKS·GKE 생성 및 기동 후 연동 단계
-PHASE ?= 1
+# 기본값 2: EKS 생성 단계 진입 (팀 결정). 클러스터 전 기반 리소스만 볼 때는 PHASE=1 을 명시
+# - AWS: 클러스터가 있는데 PHASE=1 이면 envs/aws-prod/guards.tf phase_down_guard 가 plan 을 막음
+PHASE ?= 2
 # PHASE 값으로 enable_cluster_resources 변수 플래그 생성 (2면 true, 그 외 false)
 CLUSTER_FLAG = -var=enable_cluster_resources=$(if $(filter 2,$(PHASE)),true,false)
 
@@ -35,12 +45,12 @@ CLUSTER_FLAG = -var=enable_cluster_resources=$(if $(filter 2,$(PHASE)),true,fals
 # help: 사용 가능한 타깃 요약 출력 (기본 타깃)
 help:
 	@echo "VetCore Infra Makefile (4 roots: bootstrap/aws, bootstrap/gcp, envs/aws-prod, envs/gcp-prod)"
-	@echo "  make check                  - fmt-check, check-common-vars, validate, tflint"
+	@echo "  make check                  - fmt-check, check-common-vars, validate, tflint (roots + modules)"
 	@echo "  make fmt | fmt-check        - terraform fmt (-check) -recursive"
 	@echo "  make check-common-vars      - verify identical common_variables.tf across roots and child modules"
 	@echo "  make validate               - terraform init -backend=false && validate for the 4 roots"
-	@echo "  make plan-aws [PHASE=1|2]   - read-only plan for envs/aws-prod (PHASE=2 -> enable_cluster_resources=true)"
-	@echo "  make plan-gcp [PHASE=1|2]   - read-only plan for envs/gcp-prod"
+	@echo "  make plan-aws [PHASE=1|2]   - read-only plan for envs/aws-prod (default PHASE=2 -> enable_cluster_resources=true)"
+	@echo "  make plan-gcp [PHASE=1|2]   - read-only plan for envs/gcp-prod (default PHASE=2)"
 	@echo "  make plan-aws-phase1|plan-aws-phase2|plan-gcp-phase1|plan-gcp-phase2"
 	@echo "  make plan-bootstrap-aws|plan-bootstrap-gcp"
 	@echo "  make plan DIR=<root> [OUT=] - generic read-only plan (apply is always manual, never via make)"
@@ -87,6 +97,7 @@ validate:
 validate-all: validate
 
 # tflint: 설치돼 있으면 각 루트에 tflint 실행(로컬 모듈 포함), 없으면 SKIP
+# - 루트 4개 다음에 MODULE_DIRS 의 모듈 폴더를 하나씩 단독 검사 (모듈 리소스 태그 검사용)
 # - set -euo pipefail: 앞 루트에서 위반이 나오면 즉시 실패 → 뒤 루트의 성공·SKIP이
 #   앞 루트 실패를 덮어(exit 0) 가리는 일이 없게 함 (PR #7 리뷰 ②)
 # - --config="$$PWD/.tflint.hcl": --chdir 로 루트 안에서 실행하면 tflint가 그 루트 디렉터리의
@@ -102,6 +113,11 @@ tflint:
 		if ! ls "$$dir"/*.tf >/dev/null 2>&1; then echo "SKIP: $$dir 에 .tf 파일이 아직 없습니다."; continue; fi; \
 		echo "==> tflint $$dir"; \
 		tflint --chdir="$$dir" --config="$$PWD/.tflint.hcl" --call-module-type=local; \
+	done; \
+	for dir in $(MODULE_DIRS); do \
+		if ! ls "$$dir"/*.tf >/dev/null 2>&1; then continue; fi; \
+		echo "==> tflint $$dir (module)"; \
+		tflint --chdir="$$dir" --config="$$PWD/.tflint.hcl"; \
 	done
 
 # check: 커밋 전 전체 로컬 검증 묶음 (fmt-check → common-vars → validate → tflint)
@@ -111,13 +127,12 @@ check: fmt-check check-common-vars validate tflint
 clean:
 	find . -type d -name .terraform -prune -exec rm -rf {} +
 
-# tfvars 3계층 구조:
-#   1계층 (저장소, 공개): tfvars/common.tfvars
-#   2계층 (state 버킷): tfvars/<cloud>-common.tfvars      -> $(DIR)/<cloud>-common.tfvars
-#   3계층 (state 버킷): tfvars/<root-name>/terraform.tfvars -> $(DIR)/terraform.tfvars
-# (루트 이름: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
+# [2단 tfvars 구조 — AGENTS.md A5 기준]
+#   1단 (state 버킷): tfvars/common.tfvars                     -> $(DIR)/common.tfvars
+#   2단 (state 버킷): tfvars/<root-name>/terraform.tfvars      -> $(DIR)/terraform.tfvars
+#   (레포에는 실제 *.tfvars 를 0개 유지, root-name: bootstrap-aws, bootstrap-gcp, aws-prod, gcp-prod)
 # plan: 범용 읽기 전용 plan. 사용: make plan DIR=<루트> [OUT=파일] [EXTRA=추가옵션]
-# - 버킷에서 tfvars 2개(Tier 2·3)를 받아옴 (SKIP_FETCH=1이면 다운로드 생략, 로컬 파일 사용)
+# - 버킷에서 tfvars 2개(1·2단)를 받아옴 (SKIP_FETCH=1이면 다운로드 생략, 로컬 파일 사용)
 # - 받아온 tfvars는 종료 시(정상/오류 모두) trap으로 자동 삭제 (SKIP_FETCH=1 시 로컬 파일 보존)
 # - -lock=false: state 잠금을 잡지 않아 다른 작업을 막지 않음
 # - OUT 지정 시 plan 결과를 파일로 저장 (apply는 수동)
@@ -130,23 +145,22 @@ plan:
 		envs/gcp-prod) cloud=gcp; key=gcp-prod ;; \
 		*) echo "Usage: make plan DIR=<bootstrap/aws|bootstrap/gcp|envs/aws-prod|envs/gcp-prod> [OUT=plan.tfplan] [EXTRA=...]"; exit 1 ;; \
 	esac; \
-	test -f tfvars/common.tfvars || (echo "ERROR: tfvars/common.tfvars missing"; exit 1); \
 	if [ "$${SKIP_FETCH:-0}" != "1" ]; then \
-		trap 'rm -f "$(DIR)/'"$$cloud"'-common.tfvars" "$(DIR)/terraform.tfvars"' EXIT; \
+		trap 'rm -f "$(DIR)/common.tfvars" "$(DIR)/terraform.tfvars"' EXIT; \
 		if [ "$$cloud" = "aws" ]; then \
-			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/aws-common.tfvars" "$(DIR)/aws-common.tfvars"; \
+			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
 			aws s3 cp "s3://$(AWS_STATE_BUCKET)/tfvars/$$key/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
 		else \
-			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/gcp-common.tfvars" "$(DIR)/gcp-common.tfvars"; \
+			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/common.tfvars" "$(DIR)/common.tfvars"; \
 			gcloud storage cp "gs://$(GCP_STATE_BUCKET)/tfvars/$$key/terraform.tfvars" "$(DIR)/terraform.tfvars"; \
 		fi; \
 	fi; \
-	test -f "$(DIR)/$$cloud-common.tfvars" || (echo "ERROR: $(DIR)/$$cloud-common.tfvars missing"; exit 1); \
+	test -f "$(DIR)/common.tfvars" || (echo "ERROR: $(DIR)/common.tfvars missing"; exit 1); \
 	test -f "$(DIR)/terraform.tfvars" || (echo "ERROR: $(DIR)/terraform.tfvars missing"; exit 1); \
 	out_flag=""; if [ -n "$(OUT)" ]; then out_flag="-out=$(OUT)"; fi; \
 	if [ "$$cloud" = "aws" ]; then bucket="$(AWS_STATE_BUCKET)"; else bucket="$(GCP_STATE_BUCKET)"; fi; \
 	terraform -chdir="$(DIR)" init -input=false -backend-config="bucket=$$bucket" >/dev/null; \
-	terraform -chdir="$(DIR)" plan -lock=false -var-file=../../tfvars/common.tfvars -var-file=$$cloud-common.tfvars -var-file=terraform.tfvars $(EXTRA) $$out_flag
+	terraform -chdir="$(DIR)" plan -lock=false -var-file=common.tfvars -var-file=terraform.tfvars $(EXTRA) $$out_flag
 
 # plan-bootstrap-aws: bootstrap/aws 루트 plan
 plan-bootstrap-aws:

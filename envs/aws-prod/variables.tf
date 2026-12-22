@@ -1,411 +1,636 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
-# envs/aws-prod 루트 입력: 모듈 간에 연결되지 않는 modules/aws/* 입력 전체의 합집합.
-# 값은 state 버킷의 tfvars에서 가져옴(README 참고). 실제 *.tfvars는 절대 커밋 금지.
+# 루트 전용 변수. 공통 변수는 common_variables.tf (중복 선언 금지), 모듈 입력은 <모듈명>_*
 
-# 2-Phase 토글: false=클러스터 생성 전 기반 리소스만, true=클러스터 연동 리소스까지
-variable "enable_cluster_resources" {
-  description = "2-Phase toggle. false (Phase 1): provision base infra before the manually created EKS cluster exists. true (Phase 2): provision cluster-dependent resources (EKS Pod Identity associations/roles + Karpenter access entry) after manual cluster creation."
-  type        = bool
-  default     = false
-}
-
-# AWS 리전
+# 기본 provider 리전. 주 사이트는 서울(ap-northeast-2)
+# - tfvars 로 덮어쓸 수 있지만, backend.tf 의 state 리전과 CI(OIDC) 리전도 서울이므로 바꾸지 않는 것을 권장
 variable "aws_region" {
   description = "AWS region"
   type        = string
   default     = "ap-northeast-2"
 }
 
-# ECR 저장소별 보존할 최근 이미지 수
-variable "image_retention_count" {
-  description = "Number of recent images to retain per ECR repository"
-  type        = number
-  default     = 20
-}
-
-# OIDC/WIF 신뢰 대상 GitHub 조직명
-variable "github_org" {
-  description = "GitHub organization name for OIDC trust"
-  type        = string
-  default     = "bespin-CORE"
-}
-
-# 이미지 푸시가 허용된 GitHub 앱 저장소 이름
-variable "app_repo_name" {
-  description = "GitHub app repository name allowed to push images"
-  type        = string
-  default     = "app"
-}
-
-# 사용할 가용 영역 목록 — 서브넷 CIDR 목록과 순서 일치 필요
-variable "availability_zones" {
-  description = "List of Availability Zones (e.g., ap-northeast-2a, ap-northeast-2c)"
-  type        = list(string)
-  default     = ["ap-northeast-2a", "ap-northeast-2c"]
-}
-
-# VPC CIDR (tfvars로 주입, 하드코딩 금지)
-variable "vpc_cidr" {
-  description = "CIDR block for the VPC (provided via terraform.tfvars, never hardcoded)"
-  type        = string
-}
-
-# 퍼블릭 서브넷 CIDR 목록 (AZ 순서)
-variable "public_subnet_cidrs" {
-  description = "CIDR blocks for public subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# 프라이빗 앱(EKS) 서브넷 CIDR 목록 (AZ 순서)
-variable "private_app_subnet_cidrs" {
-  description = "CIDR blocks for private EKS/app subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# 프라이빗 DB 서브넷 CIDR 목록 (AZ 순서)
-variable "private_db_subnet_cidrs" {
-  description = "CIDR blocks for private RDS/DB subnets matching availability_zones order"
-  type        = list(string)
-}
-
-# AWS VGW BGP ASN — GCP Cloud Router ASN과 달라야 함
-variable "amazon_side_asn" {
-  description = "BGP ASN for AWS Virtual Private Gateway (must differ from GCP Cloud Router ASN)"
-  type        = number
-}
-
-# SSM 전용 프라이빗 관리 EC2 생성 여부
-variable "enable_mgmt_ec2" {
-  description = "Whether to provision the private SSM-only management EC2 instance (stop after maintenance)"
+variable "vpc_enable_nat" {
+  description = "false면 NAT만 삭제하고 EIP(공인 IP)는 유지. 다시 true면 같은 공인·사설 IP로 NAT 생성. 끄기 전에 EKS 노드부터 내려야 함"
   type        = bool
   default     = true
 }
 
-# 관리 EC2 인스턴스 타입
-variable "mgmt_instance_type" {
-  description = "EC2 instance type for private management host"
+variable "vpc_enable_mgmt_ec2" {
+  description = "관리 EC2 인스턴스 생성 여부 (SG·IAM 역할은 항상 만듦)"
+  type        = bool
+  default     = true
+}
+
+variable "vpc_mgmt_instance_type" {
+  description = "관리 EC2 인스턴스 타입"
   type        = string
   default     = "t3.micro"
 }
 
-# DR 장애 주입 리허설 시 DNS Firewall로 차단할 도메인 목록
-variable "dns_firewall_blocked_domains" {
-  description = "Domains blocked by DNS Firewall rule group during DR fault injection rehearsal (not attached to VPC by default)"
-  type        = list(string)
-  default     = ["rds.ap-northeast-2.amazonaws.com."]
-}
-
-# VPN 터널 수: 2(기본) 또는 4(99.99% SLA)
-variable "vpn_tunnel_count" {
-  description = "Total VPN tunnels: 2 (default, 1 CGW + 1 VPN) or 4 (99.99% SLA, 2 CGW + 2 VPN)"
+variable "vpc_mgmt_root_volume_size_gb" {
+  description = "관리 EC2 루트 gp3 크기 (GiB)"
   type        = number
-  default     = 2
-
-  validation {
-    condition     = contains([2, 4], var.vpn_tunnel_count)
-    error_message = "vpn_tunnel_count must be 2 or 4."
-  }
+  default     = 30
 }
 
-# GCP Cloud Router BGP ASN — AWS ASN과 달라야 함
-variable "gcp_asn" {
-  description = "GCP Cloud Router BGP ASN (must differ from AWS VGW ASN)"
-  type        = number
-}
-
-# GCP HA VPN 인터페이스 공인 IP (2터널=1개, 4터널=2개)
-variable "gcp_havpn_interface_ips" {
-  description = "GCP HA VPN Gateway public interface IPs (1 IP for 2 tunnels, 2 IPs for 4 tunnels; passed via tfvars)"
-  type        = list(string)
-
-  validation {
-    condition     = length(var.gcp_havpn_interface_ips) >= 1 && length(var.gcp_havpn_interface_ips) <= 2
-    error_message = "gcp_havpn_interface_ips must contain 1 IP (2 tunnels) or 2 IPs (4 tunnels)."
-  }
-}
-
-# 터널별 BGP inside /30 CIDR (AWS .1 / GCP .2)
-variable "tunnel_inside_cidrs" {
-  description = "BGP inside /30 CIDRs for each tunnel (2 entries for 2 tunnels, 4 entries for 4 tunnels)"
-  type        = list(string)
-
-  validation {
-    condition     = length(var.tunnel_inside_cidrs) == 2 || length(var.tunnel_inside_cidrs) == 4
-    error_message = "tunnel_inside_cidrs must contain 2 or 4 /30 CIDR blocks."
-  }
-}
-
-# 퍼블릭 루트 도메인 (tfvars로 주입, 하드코딩 금지)
-variable "domain_name" {
-  description = "Public root domain name (provided via terraform.tfvars, never hardcoded)"
-  type        = string
-}
-
-# ALB 인바운드 소스 전환: false=CloudFront Prefix List(4-1단계), true=VPC Origin SG(19단계)
-variable "use_vpc_origin_sg" {
-  description = "Stage 4-1: false (CloudFront prefix list). Stage 19 re-apply: true (strictly CloudFront VPC Origin SG)."
-  type        = bool
-  default     = false
-}
-
-# CloudFront VPC Origin SG ID (use_vpc_origin_sg=true 시 필수)
-variable "vpc_origin_security_group_id" {
-  description = "CloudFront VPC Origin security group ID (required when use_vpc_origin_sg = true in stage 19)"
-  type        = string
-  default     = ""
-}
-
-# 수동 생성한 EKS 클러스터 이름 (data source로 조회)
-variable "eks_cluster_name" {
-  description = "Manually created EKS cluster name (looked up via data source)"
-  type        = string
-  default     = "vetcore-aws-prod-pri-app-eks"
-}
-
-# Pod Identity 역할 키 → namespace:serviceaccount 매핑
-variable "pod_identity_service_accounts" {
-  description = "Map of Pod Identity role key to Kubernetes namespace:serviceaccount"
-  type        = map(string)
-  default = {
-    lbc        = "kube-system:aws-load-balancer-controller"
-    karpenter  = "kube-system:karpenter"
-    eso        = "external-secrets:external-secrets"
-    db_backup  = "vetcore:db-backup"
-    monitoring = "monitoring:grafana"
-    fluent_bit = "monitoring:fluent-bit"
-  }
-
-  validation {
-    condition     = alltrue([for k in ["lbc", "karpenter", "eso", "db_backup", "monitoring", "fluent_bit"] : contains(keys(var.pod_identity_service_accounts), k) && length(split(":", lookup(var.pod_identity_service_accounts, k, ""))) == 2])
-    error_message = "pod_identity_service_accounts must define lbc, karpenter, eso, db_backup, monitoring, fluent_bit as namespace:serviceaccount."
-  }
-}
-
-# GCP PSA 대역 — RDS 3306 인바운드 허용(DMS 복제)
-variable "gcp_psa_cidr" {
-  description = "GCP Private Services Access CIDR for DMS replication to RDS 3306 (passed via tfvars)"
-  type        = string
-  default     = ""
-}
-
-# RDS/Redis 접근을 허용할 EKS 클러스터 보안그룹 ID (선택)
-variable "eks_cluster_security_group_id" {
-  description = "Optional EKS cluster security group ID allowed to access RDS 3306 (can also be attached from modules/aws/was)"
-  type        = string
-  default     = ""
-}
-
-# MySQL 8.4 마이너 버전 명시 (자동 마이너 업그레이드 비활성)
-variable "rds_engine_version" {
-  description = "Explicit MySQL 8.4 minor version (auto_minor_version_upgrade is disabled per governance 3.1)"
-  type        = string
-  default     = "8.4.11"
-}
-
-# RDS 인스턴스 클래스
-variable "rds_instance_class" {
-  description = "RDS instance class"
-  type        = string
-  default     = "db.t3.small"
-}
-
-# RDS 초기 스토리지(GiB)
-variable "rds_allocated_storage" {
-  description = "Initial allocated storage in GiB"
-  type        = number
-  default     = 20
-}
-
-# RDS 스토리지 자동 확장 상한(GiB)
-variable "rds_max_allocated_storage" {
-  description = "Maximum autoscaling storage in GiB"
-  type        = number
-  default     = 50
-}
-
-# RDS Multi-AZ 배포 여부
-variable "rds_multi_az" {
-  description = "Whether to deploy RDS in Multi-AZ mode"
-  type        = bool
-  default     = false
-}
-
-# 초기 생성 DB 스키마 이름
-variable "rds_db_name" {
-  description = "Initial database schema name"
-  type        = string
-  default     = "vetcore"
-}
-
-# RDS 마스터 사용자명
-variable "rds_username" {
-  description = "RDS master username"
-  type        = string
-  default     = "vetcore_admin"
-}
-
-# RDS 자동 백업 보존 일수 (DMS binlog 복제에 1 이상 필요)
-variable "backup_retention_period" {
-  description = "Automated backup retention in days (>= 1 required for DMS binlog replication)"
-  type        = number
-  default     = 7
-
-  validation {
-    condition     = var.backup_retention_period >= 1
-    error_message = "backup_retention_period must be at least 1 day for DMS continuous replication."
-  }
-}
-
-# DB 삭제 보호 여부 (운영은 true 유지)
-variable "deletion_protection" {
-  description = "Enable RDS deletion protection"
-  type        = bool
-  default     = true
-}
-
-# 삭제 시 최종 스냅샷 생략 여부 (운영은 false)
-variable "skip_final_snapshot" {
-  description = "Skip final snapshot on destroy (should be false in production)"
-  type        = bool
-  default     = false
-}
-
-# RDS CPU 알람 임계치(%)
-variable "rds_cpu_alarm_threshold" {
-  description = "RDS CPUUtilization alarm threshold (%)"
-  type        = number
-  default     = 80
-}
-
-# RDS 여유 스토리지 알람 임계치(바이트)
-variable "rds_free_storage_alarm_threshold_bytes" {
-  description = "RDS FreeStorageSpace alarm threshold in bytes (default 2 GiB)"
-  type        = number
-  default     = 2147483648
-}
-
-# RDS 연결 수 알람 임계치
-variable "rds_connections_alarm_threshold" {
-  description = "RDS DatabaseConnections alarm threshold"
-  type        = number
-  default     = 100
-}
-
-# Valkey 노드 타입
-variable "redis_node_type" {
-  description = "ElastiCache Valkey(Redis 호환) node type"
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-# 복제 그룹 내 캐시 노드 수
-variable "redis_num_cache_clusters" {
-  description = "Number of cache nodes in the replication group"
-  type        = number
-  default     = 1
-}
-
-# Valkey 엔진 버전
-variable "redis_engine_version" {
-  description = "ElastiCache Valkey(Redis 호환) engine version"
-  type        = string
-  default     = "8.0"
-}
-
-# CloudFront 배포 + VPC Origin 생성 여부 (internal ALB 준비 후 true)
-variable "enable_cloudfront" {
-  description = "Whether to provision CloudFront distribution + VPC Origin pointing to the internal LBC ALB"
-  type        = bool
-  default     = false
-}
-
-# LBC가 만든 internal ALB ARN (CloudFront VPC Origin 대상)
-variable "internal_alb_arn" {
-  description = "Internal ALB ARN managed by AWS Load Balancer Controller (looked up or passed via tfvars)"
-  type        = string
-  default     = ""
-}
-
-# Route 53 Primary 헬스체크 경로
-variable "health_check_path" {
-  description = "Path for Route 53 primary health check"
-  type        = string
-  default     = "/dr-health"
-}
-
-# Route 53 페일오버 레코드 생성 여부 (Primary/Secondary 엣지 준비 후)
-variable "enable_failover_dns" {
-  description = "Whether to create Route 53 failover records once Primary/Secondary edges are ready"
-  type        = bool
-  default     = false
-}
-
-# CloudFront 미사용 시 PRIMARY 레코드 대체 LB DNS
-variable "primary_lb_dns_name" {
-  description = "Fallback primary LB DNS name when enable_cloudfront = false"
-  type        = string
-  default     = ""
-}
-
-# CloudFront 미사용 시 대체 LB Hosted Zone ID
-variable "primary_lb_zone_id" {
-  description = "Fallback primary LB hosted zone ID when enable_cloudfront = false"
-  type        = string
-  default     = ""
-}
-
-# GCP DR 외부 LB 고정 IP (SECONDARY 레코드 대상)
-variable "secondary_lb_ip" {
-  description = "GCP External LB static IP for DR notice/failover secondary record (passed via tfvars)"
-  type        = string
-  default     = ""
-}
-
-# GCP 인증서 DNS 인증 CNAME 이름 (gcp-prod traffic 출력, 선택)
-variable "gcp_cert_dns_auth_record_name" {
-  description = "Optional GCP Certificate Manager DNS authorization CNAME record name (wired from module.traffic in envs/gcp-prod)"
-  type        = string
-  default     = ""
-}
-
-# GCP 인증서 DNS 인증 CNAME 값 (gcp-prod traffic 출력, 선택)
-variable "gcp_cert_dns_auth_record_value" {
-  description = "Optional GCP Certificate Manager DNS authorization CNAME record value (wired from module.traffic in envs/gcp-prod)"
-  type        = string
-  default     = ""
-}
-
-# SNS 알림 구독 이메일 (tfvars로 주입, 하드코딩 금지)
-variable "alert_email_endpoints" {
-  description = "Email addresses subscribed to SNS alert topics (provided via terraform.tfvars, never hardcoded)"
+variable "vpc_mgmt_extra_managed_policy_arns" {
+  description = "관리 EC2 역할 추가 정책 (예: [\"arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryPowerUser\"])"
   type        = list(string)
   default     = []
 }
 
-# ALB 5xx 알람 생성 여부
-variable "enable_alb_5xx_alarm" {
-  description = "Whether to create a CloudWatch alarm for ALB 5xx errors"
+variable "vpc_mgmt_install_k8s_tools" {
+  description = "관리 EC2 최초 부팅 때 scripts/setup-mgmt-ec2.sh 실행 (kubectl·helm·k9s·kustomize·kubeconform·mysql client)"
+  type        = bool
+  default     = true
+}
+
+variable "vpc_dns_fault_injection_enabled" {
+  description = "DR 리허설 장애 주입: true면 RDS 주소 이름 조회를 NXDOMAIN 으로 막음 (DNS Firewall 을 VPC에 연결). 평소·리허설 종료 후 false"
   type        = bool
   default     = false
 }
 
-# CloudWatch ALB 지표 차원용 ARN 접미사
-variable "alb_arn_suffix" {
-  description = "ALB ARN suffix dimension for CloudWatch (e.g., app/vetcore-aws-prod-pub-web-alb/0000000000000000)"
+# -----------------------------------------------------------------------------
+# 2-Phase 스위치 (Makefile PHASE=1|2 가 -var=enable_cluster_resources 로 덮어씀)
+#   false(Phase 1): module.eks·module.pod_identity 를 만들지 않음 (iam 역할만 생성)
+#   true (Phase 2): EKS 클러스터 + ng-system + 애드온 → Pod Identity
+# -----------------------------------------------------------------------------
+variable "enable_cluster_resources" {
+  description = "true 면 EKS 클러스터·Pod Identity 생성 (Phase 2). 첫 적용은 apply -target=module.eks 권장"
+  type        = bool
+  default     = false
+}
+
+variable "eks_allow_cluster_destroy" {
+  description = "true 일 때만 클러스터가 있는 상태에서 enable_cluster_resources=false(EKS·Pod Identity 삭제)를 허용 (guards.tf phase_down_guard)"
+  type        = bool
+  default     = false
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/eks · modules/aws/pod-identity (eks_ 접두사)
+#   노드·NAT 내리고 올리기
+#     내릴 때: ⓪ kubectl delete nodepool --all (Karpenter 노드 정리)
+#              ① eks_ng_system_enabled=false → apply (노드 0대)
+#              ② vpc_enable_nat=false        → apply, -target 금지 (노드가 남아 있으면 guards.tf 가 plan 을 막음)
+#     올릴 때: 둘 다 true → apply 한 번 (NAT·경로 생성 후 노드가 올라옴)
+# -----------------------------------------------------------------------------
+variable "eks_ng_system_enabled" {
+  description = "false면 ng-system 노드 0대. NAT가 꺼져 있으면 true로 할 수 없음"
+  type        = bool
+  default     = true
+
+  validation {
+    # Phase 1(enable_cluster_resources=false)에는 노드 그룹이 없으므로 검사하지 않음
+    condition     = !var.enable_cluster_resources || !var.eks_ng_system_enabled || var.vpc_enable_nat
+    error_message = "NAT가 꺼진 상태(vpc_enable_nat=false)에서는 노드를 켤 수 없습니다. 인터넷 경로 없이 노드가 뜨면 조인에 실패합니다. vpc_enable_nat=true 도 같이 지정하세요."
+  }
+}
+
+variable "eks_cluster_version" {
+  description = "EKS 버전. 올릴 때는 PR로 이 값만 한 단계씩"
+  type        = string
+  default     = "1.35"
+}
+
+variable "eks_endpoint_public_access" {
+  description = "EKS API 퍼블릭 엔드포인트. 기본 false(Private Only). 최초 구축 때만 임시로 true + eks_public_access_cidrs"
+  type        = bool
+  default     = false
+}
+
+variable "eks_public_access_cidrs" {
+  description = "eks_endpoint_public_access = true 일 때 허용할 공인 IP CIDR (예: [\"1.2.3.4/32\"])"
+  type        = list(string)
+  default     = []
+}
+
+variable "eks_application_log_retention_days" {
+  description = "앱 로그 그룹(Fluent Bit) 보관 일수 (14~30)"
+  type        = number
+  default     = 30
+}
+
+variable "eks_deletion_protection" {
+  description = "클러스터 삭제 방지 (운영 true, 테스트 중에만 false)"
+  type        = bool
+  default     = true
+}
+
+variable "eks_addon_versions" {
+  description = "애드온 버전 고정. 키: vpc-cni, kube-proxy, eks-pod-identity-agent, coredns, metrics-server, aws-ebs-csi-driver"
+  type        = map(string)
+  default     = {}
+}
+
+variable "eks_admin_principal_arns" {
+  description = "추가 클러스터 관리자 IAM 사용자·역할 ARN 목록. 관리 EC2 역할은 자동 포함 (중복은 distinct 로 제거)"
+  type        = list(string)
+  default     = []
+}
+
+variable "eks_viewer_principal_arns" {
+  description = "클러스터 읽기 전용 IAM 사용자·역할 ARN 목록 (AmazonEKSAdminViewPolicy, 변경 불가). 관리자 목록과 겹치면 관리자 권한만 적용"
+  type        = list(string)
+  default     = []
+}
+
+variable "eks_ng_system_release_version" {
+  description = <<-EOT
+    ng-system AMI 릴리스 버전 고정. 확인:
+    aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.35/amazon-linux-2023/x86_64/standard/recommended/release_version --query Parameter.Value --output text
+    null이면 생성 시점 최신 (운영 전에는 고정)
+  EOT
+  type        = string
+  default     = null
+}
+
+variable "eks_ng_system_instance_types" {
+  type    = list(string)
+  default = ["m6i.large"]
+}
+
+variable "eks_ng_system_disk_size" {
+  description = "GiB"
+  type        = number
+  default     = 30
+}
+
+variable "eks_ng_system_min_size" {
+  description = "최소 노드 수. eks_ng_system_enabled=false 면 자동으로 0"
+  type        = number
+  default     = 2
+}
+
+variable "eks_ng_system_max_size" {
+  type    = number
+  default = 3
+}
+
+variable "eks_ng_system_desired_size" {
+  description = "노드 대수 (Terraform이 관리. CLI로 바꿔도 다음 apply 때 이 값으로 돌아감)"
+  type        = number
+  default     = 2
+}
+
+variable "eks_ng_system_taint" {
+  description = "node-role=system:NoSchedule. Karpenter NodePool이 동작하기 전에는 false"
+  type        = bool
+  default     = true
+}
+
+variable "eks_karpenter_namespace" {
+  description = "Karpenter Helm 설치 네임스페이스 (gitops platform/aws/karpenter와 같게)"
+  type        = string
+  default     = "kube-system"
+}
+
+variable "eks_karpenter_service_account" {
+  type    = string
+  default = "karpenter"
+}
+
+variable "eks_lbc_namespace" {
+  type    = string
+  default = "kube-system"
+}
+
+variable "eks_lbc_service_account" {
+  type    = string
+  default = "aws-load-balancer-controller"
+}
+
+variable "eks_eso_namespace" {
+  type    = string
+  default = "external-secrets"
+}
+
+variable "eks_eso_service_account" {
+  type    = string
+  default = "external-secrets"
+}
+
+variable "eks_db_backup_namespace" {
+  type    = string
+  default = "vetcore-prod"
+}
+
+variable "eks_db_backup_service_account" {
+  type    = string
+  default = "vetcore-db-backup"
+}
+
+variable "eks_monitoring_namespace" {
+  type    = string
+  default = "monitoring"
+}
+
+variable "eks_monitoring_service_account" {
+  type    = string
+  default = "kube-prometheus-stack-grafana"
+}
+
+variable "eks_fluent_bit_namespace" {
+  type    = string
+  default = "monitoring"
+}
+
+variable "eks_fluent_bit_service_account" {
+  type    = string
+  default = "aws-for-fluent-bit"
+}
+
+variable "eks_eso_secret_prefixes" {
+  description = "ESO가 읽을 Secrets Manager 이름 패턴. dev 쓰면 vetcore/dev/* 추가"
+  type        = list(string)
+  default     = ["vetcore/prod/*"]
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/traffic — S3 버킷 및 수명주기(Lifecycle)
+# -----------------------------------------------------------------------------
+variable "traffic_bucket_suffix" {
+  description = "S3 버킷 전역 고유 접미사 (modules/naming bucket_suffix 와 동일)"
+  type        = string
+  default     = "kdt5aws2"
+}
+
+variable "traffic_log_retention_days" {
+  description = "서울 통합 로그 버킷 Prefix별 보관 일수 (4회차 멘토링 사고 추적 기준)"
+  type        = map(number)
+  default = {
+    cloudtrail = 365
+    alb        = 180
+    vpc-flow   = 180
+    cloudfront = 180
+  }
+}
+
+variable "traffic_waf_log_retention_days" {
+  description = "us-east-1 CloudFront WAF 로그 버킷 보관 일수"
+  type        = number
+  default     = 180
+}
+
+variable "traffic_notice_noncurrent_retention_days" {
+  description = "us-east-1 503 정적 공지 페이지 버킷 이전 버전 보관 일수"
+  type        = number
+  default     = 30
+}
+
+variable "traffic_abort_incomplete_multipart_days" {
+  description = "미완료 멀티파트 업로드 자동 정리 일수"
+  type        = number
+  default     = 7
+}
+
+variable "traffic_enable_waf_bucket" {
+  description = "us-east-1 CloudFront WAF 전용 S3 버킷(aws-waf-logs-*) 생성 여부"
+  type        = bool
+  default     = true
+}
+
+variable "traffic_enable_notice_bucket" {
+  description = "us-east-1 503 정적 공지 페이지 S3 버킷 생성 여부"
+  type        = bool
+  default     = true
+}
+
+# Route 53 헬스체크·DR failover 레코드 (modules/aws/traffic dns.tf)
+# - 모두 기본값이 있어 기존 tfvars 를 고치지 않아도 plan 이 통과함 (기본값 = 지금 상태, 변경 없음)
+variable "traffic_create_alarm_health_check" {
+  description = "알람용 헬스체크(health-aws/dr-health) 생성. ⑤ CloudWatch 알람 대상"
+  type        = bool
+  default     = false
+}
+
+variable "traffic_alarm_health_check_enabled" {
+  description = "알람용 헬스체크 켜기·끄기 (#77). 밤 teardown 때 false → 거짓 알림 방지. 켤 때는 노드·파드 Ready, health-aws/dr-health 200 확인 뒤 별도 apply"
+  type        = bool
+  default     = true
+
+  validation {
+    # 노드를 끈 채 알람을 켜 두면 매번 거짓 알림 → plan 에서 막음 (헬스체크를 안 만드는 환경은 검사 안 함)
+    condition     = !var.traffic_alarm_health_check_enabled || !var.traffic_create_alarm_health_check || var.eks_ng_system_enabled
+    error_message = "노드가 꺼진 상태(eks_ng_system_enabled=false)에서는 알람용 헬스체크를 켤 수 없습니다. teardown 때는 traffic_alarm_health_check_enabled=false 도 같이 지정하세요."
+  }
+}
+
+variable "traffic_enable_failover_dns" {
+  description = "apex failover·www → apex·dr. 레코드 + 전환용 헬스체크. true 면 edge 의 apex·www Alias 를 끔 (켤 때 apply 2회, edge README)"
+  type        = bool
+  default     = false
+}
+
+variable "traffic_gcp_lb_ip" {
+  description = "GCP 외부 HTTPS LB 고정 IP (gcp-prod 출력 traffic_lb_ip_address)"
+  type        = string
+  default     = null
+}
+
+variable "traffic_gcp_cert_dns_auth_records" {
+  description = "GCP Certificate Manager DNS 인증 CNAME (gcp-prod 출력 traffic_cert_dns_auth_records 그대로)"
+  type = map(object({
+    name = string
+    type = string
+    data = string
+  }))
+  default = {}
+}
+
+# 전환 스위치: tfvars 에 넣지 않고 apply 때 -var 로만 (modules/aws/traffic README "DR 전환")
+variable "traffic_dr_failover_active" {
+  description = "true 면 apex → GCP 전환. traffic_dr_failover_confirm 과 함께 -var 로만 사용"
+  type        = bool
+  default     = false
+}
+
+variable "traffic_dr_failover_confirm" {
+  description = "전환 확인 문구 (\"SWITCH-TO-GCP\")"
   type        = string
   default     = ""
 }
 
-# ALB 5xx 알람 임계치 (분당 합계)
-variable "alb_5xx_threshold" {
-  description = "Sum of ALB 5xx responses per minute that triggers the alarm"
-  type        = number
-  default     = 5
+# -----------------------------------------------------------------------------
+# modules/aws/edge — ACM·ALB SG·CloudFront (edge_ 접두사)
+# -----------------------------------------------------------------------------
+variable "edge_domain_name" {
+  description = "Route 53 호스팅 영역 도메인 (콘솔로 만든 영역을 조회만 함)"
+  type        = string
+  default     = "bespin-core.cloud"
 }
 
-# Site-to-Site VPN 생성 여부 (AWS 단독 테스트 시 false)
-variable "enable_vpn" {
+variable "edge_create_cloudfront" {
+  description = "CloudFront 2단계 스위치. gitops Ingress 로 내부 ALB(pri-web-alb)가 생긴 뒤 true"
+  type        = bool
+  default     = false
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/registry — ECR·CI push 역할 (registry_ 접두사)
+# - 모두 기본값이 있어 기존 tfvars(S3 tfvars/aws-prod/terraform.tfvars)를 고치지 않아도 plan 이 통과함
+# -----------------------------------------------------------------------------
+
+# null 이면 모듈이 https://token.actions.githubusercontent.com 공급자를 계정에서 조회
+variable "registry_github_oidc_provider_arn" {
+  description = "GitHub Actions OIDC 공급자 ARN (null 이면 URL 로 조회)"
+  type        = string
+  default     = null
+}
+
+# 아래 3개 조합(repo:<org>/<repo>:ref:refs/heads/<branch>)만 ECR push 역할을 맡을 수 있음
+variable "registry_github_org" {
+  description = "ECR push 를 허용할 GitHub 조직 이름"
+  type        = string
+  default     = "bespin-CORE"
+}
+
+variable "registry_app_repo_name" {
+  description = "이미지를 빌드·push 하는 GitHub 앱 레포 이름"
+  type        = string
+  default     = "app"
+}
+
+variable "registry_allowed_branch" {
+  description = "ECR push 를 허용할 브랜치 이름"
+  type        = string
+  default     = "main"
+}
+
+# 수명주기 정책 값 (자세한 이유는 modules/aws/registry/variables.tf)
+variable "registry_keep_tagged_images" {
+  description = "레포별로 보관할 태그 이미지 최대 개수"
+  type        = number
+  default     = 20
+}
+
+variable "registry_untagged_expire_days" {
+  description = "태그 없는 이미지를 지우기까지의 일수"
+  type        = number
+  default     = 7
+}
+
+variable "edge_ops_allowed_cidrs" {
+  description = "운영 ALB 443 허용 CIDR (VPN 클라이언트 대역 등, 키는 규칙 이름). 관리 EC2 SG 는 자동 허용"
+  type        = map(string)
+  default     = {}
+}
+
+variable "edge_create_ops_dns" {
+  description = "운영 ALB(pri-cmn-alb-ops)가 LBC 로 생성된 뒤 true → PHZ *.ops 와일드카드 레코드"
+  type        = bool
+  default     = false
+}
+
+variable "edge_enable_waf" {
+  description = "CloudFront WAF(us-east-1) 생성 여부. 로그는 traffic 의 aws-waf-logs-* 버킷"
   type        = bool
   default     = true
-  description = "Whether to provision Site-to-Site VPN resources (set false for AWS-only testing)."
+}
+
+variable "edge_waf_mode" {
+  description = "WAF 모드. count: 집계·로그만 (오탐 확인), block: 차단. 로그로 오탐을 확인한 뒤 block 으로 전환"
+  type        = string
+  default     = "count"
+}
+
+variable "edge_waf_rate_limit_mode" {
+  description = "WAF 요청 수 제한 동작. count: 집계·로그만, block: 429 대기 페이지로 차단 (관리형 규칙 edge_waf_mode 와 따로)"
+  type        = string
+  default     = "count"
+}
+
+variable "edge_waf_rate_limit_window_sec" {
+  description = "WAF 요청 수를 세는 구간(초). 60·120·300·600"
+  type        = number
+  default     = 60
+}
+
+variable "edge_waf_rate_limit_per_ip" {
+  description = "WAF IP 하나당 구간 요청 수 한도. 기본 300 (modules/aws/edge/variables.tf 설명 참고)"
+  type        = number
+  default     = 300
+}
+
+variable "edge_waf_rate_limit_total" {
+  description = "WAF 전체(모든 IP 합계) 구간 요청 수 한도. 기본 72000(60초) = 1,200 RPS (k6 18차 실측, modules/aws/edge/variables.tf 설명 참고)"
+  type        = number
+  default     = 72000
+}
+
+variable "edge_waf_login_rate_limit" {
+  description = "WAF POST /login 을 IP 하나가 구간 안에 보낼 수 있는 횟수. 기본 20 (modules/aws/edge/variables.tf 설명 참고)"
+  type        = number
+  default     = 20
+}
+
+variable "edge_waf_login_rate_limit_window_sec" {
+  description = "WAF 로그인 시도 수를 세는 구간(초). 60·120·300·600"
+  type        = number
+  default     = 300
+}
+
+variable "edge_waf_exempt_cidrs" {
+  description = "WAF 예외(모든 규칙 건너뜀) 출발지 IPv4 CIDR = 부하 테스트 k6 출발지. 공개 레포라 커밋하지 않고 -var·tfvars 로만 넘김"
+  type        = list(string)
+  default     = []
+  sensitive   = true
+}
+
+# -----------------------------------------------------------------------------
+# modules/aws/vpn — GCP HA VPN 연결 (값 전달 순서는 modules/aws/vpn/README.md)
+# -----------------------------------------------------------------------------
+
+variable "vpn_amazon_side_asn" {
+  description = "VGW BGP ASN. envs/gcp-prod vpn_aws_asn 과 같은 값"
+  type        = number
+  default     = 64512
+}
+
+variable "vpn_gcp_router_asn" {
+  description = "GCP Cloud Router ASN. envs/gcp-prod vpn_gcp_router_asn 과 같은 값"
+  type        = number
+  default     = 65010
+}
+
+variable "vpn_connection_count" {
+  description = "VPN 연결 수. 1 = 터널 2개(12/8 팀 결정), 2 = 터널 4개. envs/gcp-prod 의 vpn_aws_tunnels 개수(연결 수 × 2)와 맞춤"
+  type        = number
+  default     = 1
+}
+
+variable "vpn_gcp_interface_ips" {
+  description = "envs/gcp-prod 출력 vpn_ha_vpn_interface_ips (버킷 tfvars). 비우면 VGW 만 생성"
+  type        = list(string)
+  default     = []
+}
+
+variable "vpn_inside_cidrs" {
+  description = "터널 내부 BGP /30 4개 [a1, a2, b1, b2] (연결 1개면 앞 2개 a1·a2 만 사용). GCP 쪽은 AWS 출력(tunnels_for_gcp)으로 받음"
+  type        = list(string)
+  default     = ["169.254.10.0/30", "169.254.10.4/30", "169.254.11.0/30", "169.254.11.4/30"]
+}
+
+variable "vpn_preshared_keys" {
+  description = "터널별 PSK, 터널 수만큼 (연결 1개면 [a1, a2]). 버킷 tfvars 로만 전달 (커밋 금지). envs/gcp-prod vpn_shared_secrets 와 같은 값"
+  type        = list(string)
+  default     = []
+  sensitive   = true
+}
+
+variable "vpn_gcp_psa_cidr" {
+  description = "GCP PSA 대역 (envs/gcp-prod 출력 vpc_psa_cidr). RDS SG 3306 허용 출발지. null 이면 규칙 없음"
+  type        = string
+  default     = null
+}
+
+# -----------------------------------------------------------------------------
+# 알림 SNS 주제 (DR 알림 2단계)
+# - SNS 주제·Amazon Q Developer in chat applications(Slack) 연결은 콘솔에서 이미 만든 것을 씀 (Terraform 이 만들지 않음)
+# - 모두 기본값 null: 버킷 tfvars 에 값이 없어도 CI 읽기 전용 plan 이 깨지지 않고, 알림만 꺼진 상태가 됨
+# - 실제 ARN(계정 ID 포함)은 버킷 tfvars 에만 넣고 레포에는 커밋하지 않음
+# -----------------------------------------------------------------------------
+variable "alerts_warning_sns_topic_arn" {
+  description = "서울(ap-northeast-2) Warning SNS 주제 ARN. RDS·Valkey 알람 4종씩의 알림 대상. null 이면 알람만 만들고 알림은 보내지 않음"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alerts_warning_sns_topic_arn == null || can(regex("^arn:aws:sns:ap-northeast-2:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alerts_warning_sns_topic_arn))
+    error_message = "alerts_warning_sns_topic_arn 은 ap-northeast-2 의 표준 SNS 주제 ARN 이어야 합니다."
+  }
+}
+
+variable "alerts_critical_sns_topic_arn" {
+  description = "서울(ap-northeast-2) Critical SNS 주제 ARN. alerts_health_sns_topic_arn 이 null 일 때 AWS Health(EC2·ELB·RDS·EKS) 규칙과 시연용 규칙의 대상. 둘 다 null 이면 규칙을 만들지 않음. 값이 있으면 이 주제의 정책을 Terraform 이 관리함 (aws-health-alerts.tf)"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alerts_critical_sns_topic_arn == null || can(regex("^arn:aws:sns:ap-northeast-2:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alerts_critical_sns_topic_arn))
+    error_message = "alerts_critical_sns_topic_arn 은 ap-northeast-2 의 표준 SNS 주제 ARN 이어야 합니다."
+  }
+}
+
+variable "alerts_us_east_1_critical_sns_topic_arn" {
+  description = "us-east-1 Critical SNS 주제 ARN. Route 53 HealthCheckStatus 알람의 대상이고, alerts_us_east_1_health_sns_topic_arn 이 null 이면 AWS Health(ROUTE53·CLOUDFRONT) 규칙의 대상도 됨. victoria_metrics_probe 에 쓰는 기존 us-east-1 주제를 그대로 써도 됨. null 이면 알람은 알림 없이 두고, 두 변수 모두 null 이면 규칙은 만들지 않음. 값이 있으면 이 주제의 정책을 Terraform 이 관리함"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alerts_us_east_1_critical_sns_topic_arn == null || can(regex("^arn:aws:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alerts_us_east_1_critical_sns_topic_arn))
+    error_message = "alerts_us_east_1_critical_sns_topic_arn 은 us-east-1 의 표준 SNS 주제 ARN 이어야 합니다."
+  }
+}
+
+variable "alerts_health_sns_topic_arn" {
+  description = "서울(ap-northeast-2) AWS Health 전용 SNS 주제 ARN. AWS Health(EC2·ELB·RDS·EKS) 규칙과 시연용 규칙의 대상. AWS Health(CSP 장애)를 우리 서비스 알림과 다른 Slack 채널로 나누기 위함. null 이면 alerts_critical_sns_topic_arn 으로 보냄. 값이 있으면 이 주제의 정책을 Terraform 이 관리함 (aws-health-alerts.tf)"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alerts_health_sns_topic_arn == null || can(regex("^arn:aws:sns:ap-northeast-2:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alerts_health_sns_topic_arn))
+    error_message = "alerts_health_sns_topic_arn 은 ap-northeast-2 의 표준 SNS 주제 ARN 이어야 합니다."
+  }
+
+  # 같은 주제를 넣으면 정책 리소스 2개가 한 주제를 관리하게 되고, 나중에 null 로 되돌릴 때 Critical 의 EventBridge 허용까지 지워짐
+  validation {
+    condition     = var.alerts_health_sns_topic_arn == null || var.alerts_health_sns_topic_arn != var.alerts_critical_sns_topic_arn
+    error_message = "alerts_health_sns_topic_arn 에는 alerts_critical_sns_topic_arn 과 다른 주제를 넣어야 합니다."
+  }
+}
+
+variable "alerts_us_east_1_health_sns_topic_arn" {
+  description = "us-east-1 AWS Health 전용 SNS 주제 ARN. AWS Health(ROUTE53·CLOUDFRONT) 규칙의 대상 (Route 53 HealthCheckStatus 알람은 Critical 에 그대로 남음). AWS Health(CSP 장애)를 우리 서비스 알림과 다른 Slack 채널로 나누기 위함. null 이면 alerts_us_east_1_critical_sns_topic_arn 으로 보냄. 값이 있으면 이 주제의 정책을 Terraform 이 관리함 (aws-health-alerts.tf)"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.alerts_us_east_1_health_sns_topic_arn == null || can(regex("^arn:aws:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.alerts_us_east_1_health_sns_topic_arn))
+    error_message = "alerts_us_east_1_health_sns_topic_arn 은 us-east-1 의 표준 SNS 주제 ARN 이어야 합니다."
+  }
+
+  # 같은 주제를 넣으면 정책 리소스 2개가 한 주제를 관리하게 되고, 나중에 null 로 되돌릴 때 Critical 의 EventBridge 허용까지 지워짐
+  validation {
+    condition     = var.alerts_us_east_1_health_sns_topic_arn == null || var.alerts_us_east_1_health_sns_topic_arn != var.alerts_us_east_1_critical_sns_topic_arn
+    error_message = "alerts_us_east_1_health_sns_topic_arn 에는 alerts_us_east_1_critical_sns_topic_arn 과 다른 주제를 넣어야 합니다."
+  }
+}
+
+# -----------------------------------------------------------------------------
+# Amazon Athena 운영 로그 분석 (athena-ops.tf)
+# - 둘 다 안전한 기본값이 있어 버킷 tfvars 를 수정하지 않아도 plan/apply 통과
+# -----------------------------------------------------------------------------
+variable "athena_bytes_scanned_cutoff_bytes" {
+  description = "Athena 운영 Workgroup 쿼리당 최대 스캔 상한(바이트). 기본 1GB(1073741824)로 SELECT * 실수 과금 방지"
+  type        = number
+  default     = 1073741824
+
+  validation {
+    condition     = var.athena_bytes_scanned_cutoff_bytes >= 10485760
+    error_message = "athena_bytes_scanned_cutoff_bytes 는 AWS Athena 최소 허용치인 10MB(10485760) 이상이어야 합니다."
+  }
+}
+
+variable "athena_results_force_destroy" {
+  description = "Athena 쿼리 결과 전용 S3 버킷 및 Workgroup 강제 삭제 허용 여부 (운영 기본 false, PoC 정리 시에만 true)"
+  type        = bool
+  default     = false
+}
+
+variable "vpc_enable_flow_logs" {
+  description = "VPC Flow Logs 를 서울 통합 로그 버킷(vpc-flow/)으로 수집할지 여부"
+  type        = bool
+  default     = true
+}
+
+variable "vpc_flow_log_traffic_type" {
+  description = "Flow Logs 수집 대상: REJECT(거부만, 기본·비용 최소) · ACCEPT · ALL"
+  type        = string
+  default     = "REJECT"
+
+  validation {
+    condition     = contains(["REJECT", "ACCEPT", "ALL"], var.vpc_flow_log_traffic_type)
+    error_message = "vpc_flow_log_traffic_type 은 REJECT, ACCEPT, ALL 중 하나여야 합니다."
+  }
 }

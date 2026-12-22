@@ -1,341 +1,391 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
-# envs/gcp-prod 루트 입력: 모듈 간에 연결되지 않는 modules/gcp/* 입력 전체의 합집합.
-# 값은 state 버킷의 tfvars에서 가져옴(README 참고). 실제 *.tfvars는 절대 커밋 금지.
+# =============================================================================
+# envs/gcp-prod — 이 루트 전용 입력 변수
+# - 공통 라벨 변수 11개는 common_variables.tf (해시 동일 유지 파일) 에 있음
+# - 실제 값은 state 버킷의 2단 tfvars(tfvars/gcp-prod/terraform.tfvars)에만 둠
+# =============================================================================
 
-# 2-Phase 토글: false=클러스터 생성 전 기반 리소스만, true=클러스터 연동 리소스까지
-variable "enable_cluster_resources" {
-  description = "2-Phase toggle. false (Phase 1): provision base infra before the manually created GKE cluster exists. true (Phase 2): provision cluster-dependent resources (GKE NEG lookup + LB backend service) after manual cluster creation."
-  type        = bool
-  default     = false
-}
-
-# GCP 프로젝트 ID (tfvars/TF_VAR로 주입, 커밋 금지)
+# 대상 GCP 프로젝트 ID (필수, 기본값 없음) — public 레포라 코드·PR 에 실제 값을 적지 않음
 variable "gcp_project_id" {
-  description = "GCP Project ID"
+  description = "대상 GCP 프로젝트 ID"
   type        = string
 }
 
-# GCP 리전
+# 리소스 배포 리전 (서울). bootstrap/gcp 와 같은 값을 써야 state 버킷·리소스 리전이 일치
 variable "gcp_region" {
-  description = "GCP region"
+  description = "GCP 리전"
   type        = string
   default     = "asia-northeast3"
 }
 
-# bootstrap이 만든 WIF 풀 전체 리소스 이름
+# [2-Phase] 클러스터(GKE) 의존 리소스 생성 여부
+# - PHASE=1 (false): 클러스터 전 기반 리소스만 / PHASE=2 (true): GKE 생성·NEG 연결 단계
+# - Makefile `make plan-gcp PHASE=1|2` 가 -var=enable_cluster_resources=... 로 넘기므로
+#   변수가 없으면 plan 이 "undeclared variable" 로 실패함 → 모듈이 없어도 미리 선언
+# - 기본값 false: 변수 파일에 값이 없을 때 클러스터 의존 리소스를 만들지 않는 안전한 쪽
+variable "enable_cluster_resources" {
+  description = "GKE 클러스터 의존 리소스 생성 여부 (PHASE=1: false, PHASE=2: true)"
+  type        = bool
+  default     = false
+}
+
+# -----------------------------------------------------------------------------
+# modules/gcp/registry — Artifact Registry·ci-push SA (설명: modules/gcp/registry/README.md)
+# -----------------------------------------------------------------------------
+
+# bootstrap/gcp 출력 wif_pool_name (projects/<GCP_PROJECT_NUMBER>/locations/global/workloadIdentityPools/<pool_id>)
+# - 필수·기본값 없음: 프로젝트 번호가 들어가므로 2단 tfvars 로만 전달
 variable "wif_pool_name" {
-  description = "Workload Identity Pool full resource name (wired from module.bootstrap in envs/gcp-prod)"
+  description = "GitHub Actions Workload Identity Pool 전체 리소스 이름 (bootstrap/gcp 출력 wif_pool_name)"
   type        = string
 }
 
-# OIDC/WIF 신뢰 대상 GitHub 조직명
+# ci-push SA 가장을 허용할 GitHub 조직 (bootstrap/gcp github_org 와 같은 값)
 variable "github_org" {
-  description = "GitHub organization name"
+  description = "ci-push SA 가장을 허용할 GitHub 조직 이름"
   type        = string
   default     = "bespin-CORE"
 }
 
-# 이미지 푸시가 허용된 GitHub 앱 저장소 이름
+# 이미지를 push 하는 앱 레포 이름 (<github_org>/<app_repo_name> 만 가장 가능)
 variable "app_repo_name" {
-  description = "GitHub app repository name allowed to push container images"
+  description = "ci-push SA 가장을 허용할 앱 레포 이름"
   type        = string
   default     = "app"
 }
 
-# 보존할 최근 이미지 버전 수
-variable "keep_image_count" {
-  description = "Number of recent image versions to retain"
-  type        = number
-  default     = 20
-}
+# -----------------------------------------------------------------------------
+# modules/gcp/vpc (vpc_ 접두사) — 대역 계획: modules/gcp/vpc/README.md "CIDR"
+# -----------------------------------------------------------------------------
 
-# GKE/앱 서브넷 기본 CIDR (tfvars로 주입)
-variable "app_subnet_cidr" {
-  description = "Primary CIDR block for GKE/app subnet (provided via tfvars, never hardcoded)"
+variable "vpc_app_subnet_cidr" {
+  description = "앱 서브넷(GKE 노드) 대역"
   type        = string
+  default     = "10.20.0.0/22"
 }
 
-# GKE 파드용 보조 CIDR
-variable "gke_pods_cidr" {
-  description = "Secondary CIDR range for GKE pods"
+variable "vpc_gke_pods_cidr" {
+  description = "GKE 파드 보조 대역 (/20 = 노드 최대 16대, 최대 파드 110 기본)"
   type        = string
+  default     = "10.21.0.0/20"
 }
 
-# GKE 서비스용 보조 CIDR
-variable "gke_services_cidr" {
-  description = "Secondary CIDR range for GKE services"
+variable "vpc_gke_services_cidr" {
+  description = "GKE 서비스 보조 대역. null 이면 GKE 관리형 기본 대역 사용"
   type        = string
+  default     = "10.22.0.0/20"
 }
 
-# Private Services Access(Cloud SQL) 예약 CIDR
-variable "psa_cidr" {
-  description = "Reserved CIDR range for Private Services Access (Cloud SQL)"
+variable "vpc_mgmt_subnet_cidr" {
+  description = "관리 서브넷(관리 VM) 대역"
   type        = string
+  default     = "10.20.4.0/24"
 }
 
-# GCP 존 (관리 VM·NEG 위치)
-variable "gcp_zone" {
-  description = "GCP zone for the private management VM"
+# 바꾸면 AWS 쪽(envs/aws-prod tfvars 의 GCP PSA 대역)도 같이 바꿔야 함 → AWS 담당에게 알림
+variable "vpc_psa_cidr" {
+  description = "Private Services Access 예약 대역 (Cloud SQL·DMS). AWS RDS SG·VPN 라우팅과 같은 값"
   type        = string
-  default     = "asia-northeast3-a"
+  default     = "10.30.0.0/20"
 }
 
-# IAP 전용 프라이빗 관리 VM 생성 여부
-variable "enable_mgmt_vm" {
-  description = "Whether to provision the private IAP-only management VM"
+variable "vpc_enable_nat" {
+  description = "Cloud NAT 생성 여부. false 면 NAT 만 지움 (라우터 유지)"
   type        = bool
   default     = true
 }
 
-# 관리 VM 머신 타입
-variable "mgmt_vm_machine_type" {
-  description = "Machine type for the private management VM"
-  type        = string
-  default     = "e2-micro"
-}
-
-# 관리 VM 전원 상태 (평시 TERMINATED로 비용 절감)
-variable "mgmt_vm_desired_status" {
-  description = "Desired power state for management VM (TERMINATED during normal operation to save cost)"
-  type        = string
-  default     = "TERMINATED"
-
-  validation {
-    condition     = contains(["RUNNING", "TERMINATED"], var.mgmt_vm_desired_status)
-    error_message = "mgmt_vm_desired_status must be RUNNING or TERMINATED."
-  }
-}
-
-# GCP Cloud Router BGP ASN — AWS ASN과 달라야 함
-variable "gcp_asn" {
-  description = "GCP Cloud Router BGP ASN (must differ from AWS ASN)"
-  type        = number
-}
-
-# AWS VGW BGP ASN (GCP Cloud Router 피어 설정용)
-variable "aws_asn" {
-  description = "AWS Virtual Private Gateway BGP ASN"
-  type        = number
-}
-
-# VPN 터널 수: 2(기본) 또는 4(99.99% SLA)
-variable "vpn_tunnel_count" {
-  description = "Total VPN tunnels: 2 (default) or 4 (99.99% SLA)"
-  type        = number
-  default     = 2
-
-  validation {
-    condition     = contains([2, 4], var.vpn_tunnel_count)
-    error_message = "vpn_tunnel_count must be 2 or 4."
-  }
-}
-
-# VPN 2단계 토글: false=HA VPN GW·라우터만, true=AWS 터널 정보 받은 뒤 터널·BGP 생성
-variable "enable_tunnels" {
-  description = "Stage 1: false (create HA VPN GW & Router). Stage 2: true (after modules/aws/vpn creates tunnel IPs & PSKs)."
+variable "vpc_enable_mgmt_vm" {
+  description = "관리 VM 생성 여부"
   type        = bool
-  default     = false
+  default     = true
 }
 
-# 터널별 BGP inside /30 CIDR (AWS .1 / GCP .2)
-variable "tunnel_inside_cidrs" {
-  description = "BGP inside /30 CIDRs matching modules/aws/vpn (AWS uses .1, GCP uses .2)"
-  type        = list(string)
-  default     = []
+variable "vpc_mgmt_vm_machine_type" {
+  description = "관리 VM 머신 타입"
+  type        = string
+  default     = "e2-small"
 }
 
-# AWS VPN 터널 외부 IP 목록 (2단계에서 tfvars로 전달)
-variable "aws_tunnel_addresses" {
-  description = "AWS VPN tunnel outside IP addresses (passed via tfvars in stage 2)"
-  type        = list(string)
-  default     = []
+variable "vpc_mgmt_vm_desired_status" {
+  description = "관리 VM 전원 상태. null 이면 Terraform 이 관리하지 않음 (평소 사람이 중지·시작)"
+  type        = string
+  default     = null
 }
 
-# AWS VPN 터널 PSK 목록 (민감값: TF_VAR로만 주입, 커밋 금지)
-variable "aws_tunnel_psks" {
-  description = "AWS VPN tunnel PSKs (pass via TF_VAR_aws_tunnel_psks, never commit)"
+variable "vpc_mgmt_vm_zone" {
+  description = "관리 VM 존. null = gcp_region 의 \"-a\" 존. 지정 시 gcp_region 안의 존이어야 함"
+  type        = string
+  default     = null
+}
+
+variable "vpc_mgmt_install_k8s_tools" {
+  description = "관리 VM 최초 부팅 때 scripts/setup-mgmt-vm.sh 실행 (gcloud·gke-gcloud-auth-plugin·kubectl·helm·k9s·kustomize·kubeconform·argocd·mysql-client)"
+  type        = bool
+  default     = true
+}
+
+# -----------------------------------------------------------------------------
+# modules/gcp/vpn — AWS Site-to-Site VPN 연결 (값 전달 순서는 modules/gcp/vpn/README.md)
+# -----------------------------------------------------------------------------
+
+variable "vpn_gcp_router_asn" {
+  description = "Cloud Router BGP ASN. envs/aws-prod vpn_gcp_router_asn 과 같은 값"
+  type        = number
+  default     = 65010
+}
+
+variable "vpn_aws_asn" {
+  description = "AWS VGW ASN. envs/aws-prod vpn_amazon_side_asn 과 같은 값"
+  type        = number
+  default     = 64512
+}
+
+variable "vpn_aws_vpc_cidr" {
+  description = "AWS VPC 대역 (ICMP 허용 출발지)"
+  type        = string
+  default     = "10.10.0.0/20"
+}
+
+variable "vpn_aws_tunnels" {
+  description = "envs/aws-prod 출력 vpn_tunnels_for_gcp (버킷 tfvars). 비우면 게이트웨이·라우터만 생성"
+  type = list(object({
+    outside_ip    = string
+    vgw_inside_ip = string
+    cgw_inside_ip = string
+  }))
+  default = []
+}
+
+variable "vpn_shared_secrets" {
+  description = "터널별 PSK (vpn_aws_tunnels 순서). 버킷 tfvars 로만 전달 (커밋 금지). envs/aws-prod vpn_preshared_keys 와 같은 값"
   type        = list(string)
   default     = []
   sensitive   = true
 }
 
-# GKE Workload Identity 바인딩 생성 여부 (GKE 워크로드 풀 활성 후 true)
-variable "enable_workload_identity_bindings" {
-  description = "Enable GKE Workload Identity IAM bindings (requires GKE workload pool active in project)"
-  type        = bool
-  default     = true
+variable "vpn_shared_secrets_version" {
+  description = "PSK 를 바꿀 때 1씩 올림 (GCP 는 PSK 를 state 에 저장하지 않는 write-only 라 변경 감지용)"
+  type        = number
+  default     = 1
 }
 
-# ESO Workload Identity 대상 KSA (namespace/serviceaccount)
-variable "eso_k8s_subject" {
-  description = "Kubernetes namespace/serviceaccount for ESO Workload Identity"
-  type        = string
-  default     = "external-secrets/external-secrets"
-}
+# -----------------------------------------------------------------------------
+# modules/gcp/db (db_ 접두사) — 절차: modules/gcp/db/README.md "구축 순서"
+# -----------------------------------------------------------------------------
 
-# 중앙 Grafana Workload Identity 대상 KSA
-variable "grafana_k8s_subject" {
-  description = "Kubernetes namespace/serviceaccount for central Grafana Workload Identity"
-  type        = string
-  default     = "monitoring/grafana"
-}
-
-# Cloud SQL 머신 등급 (Pilot Light 대기용 소형)
-variable "cloudsql_tier" {
-  description = "Cloud SQL machine tier for Pilot Light standby"
+# 사양 변경은 재시작 → 성능 테스트로 확정해 DMS 시작 전에 반영
+variable "db_cloudsql_tier" {
+  description = "Cloud SQL 머신 타입"
   type        = string
   default     = "db-custom-1-3840"
 }
 
-# Cloud SQL 디스크 크기(GB)
-variable "cloudsql_disk_size_gb" {
-  description = "Cloud SQL disk size in GB"
-  type        = number
-  default     = 20
+# DMS 재구성 때만 바꿈 (승격된 인스턴스는 state rm 으로 분리·보관 → 새 이름으로 생성). 모듈 README "DMS 재구성"
+variable "db_cloudsql_name_suffix" {
+  description = "Cloud SQL 인스턴스 이름 접미사 (예: -r2). 빈 값이면 기본 이름"
+  type        = string
+  default     = ""
 }
 
-# DB 삭제 보호 여부 (운영은 true 유지)
-variable "deletion_protection" {
-  description = "Enable Cloud SQL deletion protection"
+variable "db_enable_dms" {
+  description = "DMS 연결 프로필·이전 작업 생성. VPN 터널·RDS SG(PSA 대역)·복제 계정 준비 후 true"
+  type        = bool
+  default     = false
+}
+
+# AWS state 를 읽지 않고 tfvars 로만 받음 (AWS 장애 중에도 GCP apply 가 막히지 않게)
+variable "db_rds_source_host" {
+  description = "RDS 엔드포인트 (VPN 경유로 닿는 사설 주소). db_enable_dms = true 일 때 필요"
+  type        = string
+  default     = ""
+}
+
+variable "db_dms_desired_state" {
+  description = "DMS 이전 작업 상태 (NOT_STARTED → 검증 후 RUNNING)"
+  type        = string
+  default     = "NOT_STARTED"
+}
+
+# 복제본(DMS 대상) 동안 false. DMS 승격 직후 db_enable_dms = false 와 함께 true 로 바꿔 apply (모듈 README "승격 후")
+variable "db_backup_enabled" {
+  description = "Cloud SQL 자동 백업 + PITR"
+  type        = bool
+  default     = false
+}
+
+# 팀 규칙상 true. Cloud SQL 을 지울 때만 false 로 apply 한 뒤 destroy
+variable "db_deletion_protection" {
+  description = "Cloud SQL 삭제 보호 (Terraform + GCP API 양쪽)"
   type        = bool
   default     = true
 }
 
-# 덤프 버킷명이 전역 충돌할 때 붙일 접미사 (선택)
-variable "dump_bucket_suffix" {
-  description = "Optional suffix if dump GCS bucket name collides globally"
+# -----------------------------------------------------------------------------
+# modules/gcp/traffic — 외부 HTTPS LB·공지 버킷·Certificate Manager
+# -----------------------------------------------------------------------------
+
+variable "traffic_domain_name" {
+  description = "GCP LB Certificate Manager 대표 도메인"
   type        = string
-  default     = ""
+  default     = "bespin-core.cloud"
 }
 
-# DMS 프로파일·마이그레이션 작업 생성 여부 (aws/db 런북 완료 후에만 true, 복제 중 재apply 금지)
-variable "enable_dms" {
-  description = "Enable DMS connection profiles and migration job (set true only after modules/aws/db runbook completes; do not re-apply while replicating)"
+variable "traffic_san_prefixes" {
+  description = "GCP 인증서 추가 SAN 접두사 목록 (dr = DR 전환 전 스모크 테스트용 dr.<도메인>, url_map host_rule 과 짝)"
+  type        = list(string)
+  default     = ["dr", "www"]
+}
+
+variable "traffic_enable_notice_cdn" {
+  description = "공지 페이지 Backend Bucket Cloud CDN 활성화 여부"
+  type        = bool
+  default     = true
+}
+
+variable "traffic_serve_app" {
+  description = "true 면 HTTPS LB 기본 경로를 공지 버킷 → GKE WEB NEG 로 전환 (enable_cluster_resources = true 필요)"
   type        = bool
   default     = false
 }
 
-# VPN 경유 접근할 AWS RDS 호스트 (enable_dms=true 시)
-variable "rds_source_host" {
-  description = "AWS RDS private hostname/IP reachable over VPN (passed via tfvars when enable_dms = true)"
+variable "traffic_web_neg_name" {
+  description = "GKE vetcore-web Service 가 만드는 독립형 NEG 이름"
   type        = string
-  default     = ""
+  default     = "vetcore-gcp-prod-pri-app-neg-web"
 }
 
-# AWS RDS MySQL 포트
-variable "rds_source_port" {
-  description = "AWS RDS MySQL port"
+variable "traffic_web_neg_zone" {
+  description = "GKE 클러스터·NEG 존"
+  type        = string
+  default     = "asia-northeast3-a"
+}
+
+variable "traffic_cloud_armor_policy_self_link" {
+  description = "WEB 백엔드 서비스에 연결할 Cloud Armor 정책 self_link (선택 사항)"
+  type        = string
+  default     = null
+}
+
+variable "traffic_enable_armor" {
+  description = "Cloud Armor 보안 정책 생성·WEB 백엔드 서비스 연결 여부 (traffic_cloud_armor_policy_self_link 와 같이 쓸 수 없음)"
+  type        = bool
+  default     = true
+}
+
+variable "traffic_armor_mode" {
+  description = "Cloud Armor 동작 모드. preview = 로그만 (AWS waf_mode = count), enforce = 403 차단"
+  type        = string
+  default     = "preview"
+}
+
+variable "traffic_armor_rate_limit_mode" {
+  description = "Cloud Armor 요청 수 제한 동작. preview: 로그만, enforce: 429 대기 페이지로 차단 (WAF 규칙 traffic_armor_mode 와 따로)"
+  type        = string
+  default     = "preview"
+}
+
+variable "traffic_armor_rate_limit_interval_sec" {
+  description = "Cloud Armor 요청 수를 세는 구간(초)"
   type        = number
-  default     = 3306
+  default     = 60
 }
 
-# AWS RDS의 최소 권한 DMS 복제 계정명
-variable "dms_source_username" {
-  description = "Least-privilege DMS replication username on AWS RDS"
-  type        = string
-  default     = "dms_repl"
-}
-
-# DMS 복제 계정 비밀번호 (민감값: TF_VAR로만 주입)
-variable "dms_source_password" {
-  description = "DMS replication password (pass via TF_VAR_dms_source_password, never commit)"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-# DMS 복제 지연 알림 임계치(초)
-variable "dms_lag_threshold_seconds" {
-  description = "Cloud SQL DMS replication lag threshold in seconds (seconds_behind_master)"
+variable "traffic_armor_rate_limit_per_ip" {
+  description = "Cloud Armor IP 하나당 구간 요청 수 한도. 기본 300 (modules/gcp/traffic/variables.tf 설명 참고)"
   type        = number
   default     = 300
 }
 
-# DR 덤프 객체 보존 일수
-variable "dump_retention_days" {
-  description = "Days to keep live DR dump objects in the GCS dump bucket"
+variable "traffic_armor_login_rate_limit" {
+  description = "Cloud Armor POST /login 을 IP 하나가 구간 안에 보낼 수 있는 횟수. 기본 20 (modules/gcp/traffic/variables.tf 설명 참고)"
   type        = number
-  default     = 14
+  default     = 20
 }
 
-# 덤프 객체의 이전(noncurrent) 버전 보존 일수
-variable "dump_noncurrent_retention_days" {
-  description = "Days to keep noncurrent (overwritten/deleted) dump object versions"
+variable "traffic_armor_login_rate_limit_interval_sec" {
+  description = "Cloud Armor 로그인 시도 수를 세는 구간(초). 기본 300"
   type        = number
-  default     = 7
+  default     = 300
 }
 
-# 백업 WIF가 신뢰할 AWS 계정 ID (빈 값이면 WIF 풀/공급자 미생성, 코드에 커밋 금지)
-variable "aws_account_id" {
-  description = "AWS account ID trusted by the backup WIF provider (empty disables WIF pool/provider)"
-  type        = string
-  default     = ""
+variable "traffic_armor_per_ip_limit_enabled" {
+  description = "Cloud Armor 요청 수 제한 선택. false(기본): 전체 제한, true: 전체 대신 IP 별 제한. 로그인 전용 제한은 유지 (modules/gcp/traffic/variables.tf 설명 참고)"
+  type        = bool
+  default     = false
+}
+
+variable "traffic_armor_exempt_cidrs" {
+  description = "Cloud Armor 예외(모든 규칙 건너뜀) 출발지 IPv4 CIDR = 부하 테스트 k6 출발지. 공개 레포라 커밋하지 않고 -var·tfvars 로만 넘김"
+  type        = list(string)
+  default     = []
+  sensitive   = true
+}
+
+variable "traffic_armor_rate_limit_total" {
+  description = "Cloud Armor 전체(모든 요청 합계) 구간 요청 수 한도. 기본 30000(60초) = 500 RPS, GCP k6 실측(12/11) 기준 (modules/gcp/traffic/variables.tf 설명 참고)"
+  type        = number
+  default     = 30000
+}
+
+variable "traffic_enable_uptime_check" {
+  description = "dr.<domain> 앱 Uptime Check 생성 (Phase 2 + WEB 파드 기동 후 true). Pilot Light 대기 중에는 503 이라 false"
+  type        = bool
+  default     = false
+}
+
+# -----------------------------------------------------------------------------
+# modules/gcp/gke (gke_ 접두사) — 설명: modules/gcp/gke/README.md
+# -----------------------------------------------------------------------------
+
+variable "gke_np_system_enabled" {
+  description = "false 면 np-system 노드 0대 (EKS eks_ng_system_enabled 대응). Cloud NAT 를 끄기 전에 먼저 내림"
+  type        = bool
+  default     = true
+}
+
+variable "gke_np_app_min_node_count" {
+  description = "np-app 최소 노드 수 (Cluster Autoscaler). Pilot Light 평소 0대 유지"
+  type        = number
+  default     = 0
+}
+
+variable "gke_np_app_max_node_count" {
+  description = "np-app 최대 노드 수 (Cluster Autoscaler). e2-standard-4 기준 3대 = WAS 최대 12개 수용, 지역 CPU 14 vCPU 이내. 파드 대역 /20 기준 최대 15"
+  type        = number
+  default     = 3
+}
+
+variable "gke_deletion_protection" {
+  description = "GKE 클러스터 삭제 보호 (내릴 때는 먼저 false 로 apply)"
+  type        = bool
+  default     = true
+}
+
+# -----------------------------------------------------------------------------
+# Cloud Monitoring 알림 채널 (alerts_ 접두사) — vpn·db·traffic 모듈 알림 정책에 공통 전달
+# - 채널은 콘솔·gcloud 로 사람이 먼저 만들고(Slack·이메일 등) ID 만 버킷 2단 tfvars 에 넣음
+# - 기본값 [] = 알림 정책을 하나도 만들지 않음 (CI 읽기 전용 plan 이 기존 tfvars 로 그대로 통과)
+# - 형식: projects/<프로젝트 ID>/notificationChannels/<번호>
+# -----------------------------------------------------------------------------
+
+variable "alerts_critical_notification_channels" {
+  description = "Critical 알림 채널 ID 목록 (VPN 전체 다운·DMS 복제 지연·DR 앱 Uptime 실패)"
+  type        = list(string)
+  default     = []
 
   validation {
-    condition     = var.aws_account_id == "" || can(regex("^[0-9]{12}$", var.aws_account_id))
-    error_message = "aws_account_id must be empty or a 12-digit AWS account ID."
+    condition     = alltrue([for c in var.alerts_critical_notification_channels : can(regex("^projects/[^/]+/notificationChannels/[0-9]+$", c))])
+    error_message = "alerts_critical_notification_channels 는 projects/<project>/notificationChannels/<번호> 형식이어야 합니다."
   }
 }
 
-# EKS 덤프/복원 파드가 쓰는 AWS IAM 역할 이름 (pod-identity db_backup 출력)
-variable "eks_backup_role_name" {
-  description = "AWS IAM role name used by the EKS mysqldump/restore pods (modules/aws/pod-identity output db_backup)"
-  type        = string
-  default     = "vetcore-aws-prod-sec-app-iam-dbbackup"
-}
-
-# 공지 버킷명이 전역 충돌할 때 붙일 접미사 (선택)
-variable "notice_bucket_suffix" {
-  description = "Optional suffix if the default notice GCS bucket name collides globally"
-  type        = string
-  default     = ""
-}
-
-# Certificate Manager 인증서 + HTTPS 포워딩 규칙 생성 여부
-variable "enable_https_cert" {
-  description = "Whether to provision Certificate Manager DNS authorization, certificate, map, and HTTPS forwarding rule"
-  type        = bool
-  default     = false
-}
-
-# 퍼블릭 루트 도메인 (tfvars로 주입, 하드코딩 금지)
-variable "domain_name" {
-  description = "Public root domain name for Certificate Manager (e.g., vetcore.example.com)"
-  type        = string
-  default     = ""
-}
-
-# GKE가 만든 기존 NEG 이름 (조회만, Terraform이 생성하지 않음)
-variable "gke_neg_name" {
-  description = "Existing GKE-managed Network Endpoint Group name (looked up via data source only; never created by Terraform)"
-  type        = string
-  default     = ""
-}
-
-# Cloud Monitoring 알림 수신 이메일 (tfvars로 주입, 하드코딩 금지)
-variable "alert_email_addresses" {
-  description = "Email addresses for Cloud Monitoring notification channels (provided via tfvars, never hardcoded)"
+variable "alerts_warning_notification_channels" {
+  description = "Warning 알림 채널 ID 목록 (VPN 일부 터널 다운 = 이중화 저하)"
   type        = list(string)
   default     = []
-}
 
-# DR 공지 페이지 업타임 체크·알림 생성 여부
-variable "enable_uptime_check" {
-  description = "Whether to create the DR notice page Uptime Check and alert policy"
-  type        = bool
-  default     = false
-}
-
-# DR 업타임 체크 대상 호스트명
-variable "uptime_check_host" {
-  description = "Hostname for DR notice page Uptime Check (e.g., dr.vetcore.example.com)"
-  type        = string
-  default     = ""
-}
-
-# DR 업타임 체크 HTTP 경로
-variable "uptime_check_path" {
-  description = "HTTP path probed by the DR Uptime Check"
-  type        = string
-  default     = "/"
+  validation {
+    condition     = alltrue([for c in var.alerts_warning_notification_channels : can(regex("^projects/[^/]+/notificationChannels/[0-9]+$", c))])
+    error_message = "alerts_warning_notification_channels 는 projects/<project>/notificationChannels/<번호> 형식이어야 합니다."
+  }
 }

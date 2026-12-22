@@ -1,8 +1,5 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
+# =============================================================================
+# modules/aws/iam/variables.tf — 입력 변수 (없음. 이름은 locals.tf 에서 modules/naming 으로 받음)
+# 공통 변수 11개는 common_variables.tf
+# =============================================================================
 
-# AWS 리전
-variable "aws_region" {
-  description = "AWS region"
-  type        = string
-  default     = "ap-northeast-2"
-}

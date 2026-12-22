@@ -3,7 +3,7 @@
 # - 사용법: 이 파일을 terraform.tfvars 로 복사한 뒤 계정에 맞게 값을 고침
 # - 실제 terraform.tfvars 는 커밋 금지 (.gitignore 의 *.tfvars 로 차단, 이 .example 만 예외)
 # - 여기에는 계정 ID·ARN·키 같은 민감 값을 넣지 않음 (이 루트는 민감 입력이 없음)
-# - 공통 태그 변수(project·env·team 등 7개)는 common_variables.tf 기본값을 쓰므로 적지 않음
+# - 공통 태그 변수(project·env·team 등)는 common_variables.tf 기본값을 쓰므로 적지 않음
 # =============================================================================
 
 # 리소스·state 버킷 리전 (backend.tf 의 region 과 같게 유지)

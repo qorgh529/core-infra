@@ -1,137 +1,125 @@
-# [variables.tf] 이 디렉터리 전용 입력 변수 (공통 태그·이름 변수는 common_variables.tf에 분리)
-
-# GCP 프로젝트 ID (tfvars/TF_VAR로 주입, 커밋 금지)
-variable "gcp_project_id" {
-  description = "GCP Project ID"
-  type        = string
-}
-
-# GCP 리전
-variable "gcp_region" {
-  description = "GCP region"
+# ---------------------------------------------------------------------------
+# 위치·네트워크 (envs/gcp-prod 에서는 module.vpc 출력으로 전달)
+# ---------------------------------------------------------------------------
+variable "region" {
+  description = "Cloud SQL·DMS 리전"
   type        = string
   default     = "asia-northeast3"
 }
 
-# 기존 GCP VPC 이름 (module.vpc에서 배선)
-variable "vpc_name" {
-  description = "Existing GCP VPC name (wired from module.vpc in envs/gcp-prod)"
+variable "network_id" {
+  description = "Cloud SQL 사설 IP·DMS VPC 피어링에 쓸 VPC ID (projects/<p>/global/networks/<name>)"
   type        = string
 }
 
-# PSA 글로벌 주소 범위 이름 (module.vpc에서 배선)
-variable "psa_range_name" {
-  description = "PSA global address range name (wired from module.vpc in envs/gcp-prod)"
+variable "psa_connection_id" {
+  description = "PSA 비공개 서비스 연결 ID (module.vpc.psa_connection_id). Cloud SQL 이 연결 이후 생성되도록 순서를 넘기는 용도"
   type        = string
 }
 
-# Cloud SQL 머신 등급 (Pilot Light 대기용 소형)
-variable "cloudsql_tier" {
-  description = "Cloud SQL machine tier for Pilot Light standby"
-  type        = string
-  default     = "db-custom-1-3840"
-}
-
-# Cloud SQL 디스크 크기(GB)
-variable "cloudsql_disk_size_gb" {
-  description = "Cloud SQL disk size in GB"
-  type        = number
-  default     = 20
-}
-
-# DB 삭제 보호 여부 (운영은 true 유지)
-variable "deletion_protection" {
-  description = "Enable Cloud SQL deletion protection"
-  type        = bool
-  default     = true
-}
-
-# 덤프 버킷명이 전역 충돌할 때 붙일 접미사 (선택)
-variable "dump_bucket_suffix" {
-  description = "Optional suffix if dump GCS bucket name collides globally"
-  type        = string
-  default     = ""
-}
-
-# DMS 프로파일·마이그레이션 작업 생성 여부 (aws/db 런북 완료 후에만 true, 복제 중 재apply 금지)
-variable "enable_dms" {
-  description = "Enable DMS connection profiles and migration job (set true only after modules/aws/db runbook completes; do not re-apply while replicating)"
-  type        = bool
-  default     = false
-}
-
-# VPN 경유 접근할 AWS RDS 호스트 (enable_dms=true 시)
-variable "rds_source_host" {
-  description = "AWS RDS private hostname/IP reachable over VPN (passed via tfvars when enable_dms = true)"
-  type        = string
-  default     = ""
-}
-
-# AWS RDS MySQL 포트
-variable "rds_source_port" {
-  description = "AWS RDS MySQL port"
-  type        = number
-  default     = 3306
-}
-
-# AWS RDS의 최소 권한 DMS 복제 계정명
-variable "dms_source_username" {
-  description = "Least-privilege DMS replication username on AWS RDS"
-  type        = string
-  default     = "dms_repl"
-}
-
-# DMS 복제 계정 비밀번호 (민감값: TF_VAR로만 주입)
-variable "dms_source_password" {
-  description = "DMS replication password (pass via TF_VAR_dms_source_password, never commit)"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-# 알림 채널 ID 목록 (module.traffic에서 배선)
-variable "notification_channels" {
-  description = "Cloud Monitoring notification channel IDs (wired from module.traffic in envs/gcp-prod)"
-  type        = list(string)
-  default     = []
-}
-
-# DMS 복제 지연 알림 임계치(초)
-variable "dms_lag_threshold_seconds" {
-  description = "Cloud SQL DMS replication lag threshold in seconds (seconds_behind_master)"
-  type        = number
-  default     = 300
-}
-
-# DR 덤프 객체 보존 일수
-variable "dump_retention_days" {
-  description = "Days to keep live DR dump objects in the GCS dump bucket"
-  type        = number
-  default     = 14
-}
-
-# 덤프 객체의 이전(noncurrent) 버전 보존 일수
-variable "dump_noncurrent_retention_days" {
-  description = "Days to keep noncurrent (overwritten/deleted) dump object versions"
-  type        = number
-  default     = 7
-}
-
-# 백업 WIF가 신뢰할 AWS 계정 ID (빈 값이면 WIF 풀/공급자 미생성, 코드에 커밋 금지)
-variable "aws_account_id" {
-  description = "AWS account ID trusted by the backup WIF provider (empty disables WIF pool/provider)"
+# ---------------------------------------------------------------------------
+# Cloud SQL (docs/DB 규칙.md 1·7장)
+# ---------------------------------------------------------------------------
+# 승격한 인스턴스는 DMS 대상으로 다시 못 쓰고(빈 인스턴스만 가능), 지운 이름은 약 1주일 재사용 불가
+# → DMS 재구성 때 승격된 인스턴스를 state 에서 분리(보관)하고 접미사를 바꿔 새로 만듦 (README "DMS 재구성")
+variable "cloudsql_name_suffix" {
+  description = "Cloud SQL 인스턴스 이름 접미사 (예: -r2). 빈 값이면 naming 기본 이름"
   type        = string
   default     = ""
 
   validation {
-    condition     = var.aws_account_id == "" || can(regex("^[0-9]{12}$", var.aws_account_id))
-    error_message = "aws_account_id must be empty or a 12-digit AWS account ID."
+    condition     = can(regex("^(-[a-z0-9]+)?$", var.cloudsql_name_suffix))
+    error_message = "cloudsql_name_suffix 는 빈 값이거나 -로 시작하는 소문자·숫자여야 합니다 (예: -r2)."
   }
 }
 
-# EKS 덤프/복원 파드가 쓰는 AWS IAM 역할 이름 (pod-identity db_backup 출력)
-variable "eks_backup_role_name" {
-  description = "AWS IAM role name used by the EKS mysqldump/restore pods (modules/aws/pod-identity output db_backup)"
+variable "cloudsql_tier" {
+  description = "Cloud SQL 머신 타입. 사양 변경은 재시작이므로 성능 테스트로 확정해 DMS 시작 전에 반영"
   type        = string
-  default     = "vetcore-aws-prod-sec-app-iam-dbbackup"
+  default     = "db-custom-1-3840"
+}
+
+variable "cloudsql_disk_size_gb" {
+  description = "초기 디스크 크기 (GiB). 자동 확장이 켜져 있어 이후 값은 무시함"
+  type        = number
+  default     = 20
+}
+
+variable "deletion_protection" {
+  description = "삭제 보호 (Terraform + GCP API 양쪽). 팀 규칙상 true. 지울 때만 false 로 바꾸는 PR"
+  type        = bool
+  default     = true
+}
+
+variable "backup_enabled" {
+  description = "자동 백업 + PITR(binlog). 복제본 동안은 false(백업 설정을 관리하지 않음, DMS 가 바꿈), 승격 직후 true 로 바꿔 apply (DB 규칙 7장 GCP 운영 중 백업)"
+  type        = bool
+  default     = false
+}
+
+variable "backup_retention_days" {
+  description = "자동 백업·PITR 보존 일수 (backup_enabled = true 일 때)"
+  type        = number
+  default     = 7
+}
+
+# ---------------------------------------------------------------------------
+# DMS 연속 복제 (docs/DB 규칙.md 8장, agent_infra A7 [5]단계)
+# ---------------------------------------------------------------------------
+variable "enable_dms" {
+  description = "DMS 연결 프로필·이전 작업 생성. VPN·RDS 복제 계정 준비 후 true"
+  type        = bool
+  default     = false
+}
+
+variable "rds_source_host" {
+  description = "RDS 엔드포인트 또는 사설 IP (VPN 경로로 닿아야 함). AWS state 를 읽지 않고 tfvars 로 받음"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.enable_dms || var.rds_source_host != ""
+    error_message = "enable_dms = true 이면 rds_source_host 가 필요합니다."
+  }
+}
+
+variable "rds_source_port" {
+  description = "RDS 포트"
+  type        = number
+  default     = 3306
+}
+
+variable "dms_source_username" {
+  description = "RDS 복제 전용 계정 (관리 EC2 에서 사람이 만듦, 앱 계정과 분리)"
+  type        = string
+  default     = "vetcore_repl"
+}
+
+variable "migration_job_desired_state" {
+  description = "이전 작업 상태. 만들 때는 NOT_STARTED, 검증 후 RUNNING 으로 바꿔 시작"
+  type        = string
+  default     = "NOT_STARTED"
+
+  validation {
+    condition     = contains(["NOT_STARTED", "RUNNING"], var.migration_job_desired_state)
+    error_message = "migration_job_desired_state 는 NOT_STARTED 또는 RUNNING 이어야 합니다."
+  }
+}
+
+# Cloud Monitoring 알림 채널 (monitoring.tf). 비우면 복제 지연 알림 정책 미생성
+variable "critical_notification_channels" {
+  description = "DMS 복제 지연(Critical) 알림 채널 ID 목록 (projects/<id>/notificationChannels/<번호>)"
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.critical_notification_channels : can(regex("^projects/[^/]+/notificationChannels/[0-9]+$", c))])
+    error_message = "critical_notification_channels 는 projects/<project>/notificationChannels/<번호> 형식이어야 합니다."
+  }
+}
+
+variable "replication_lag_threshold_sec" {
+  description = "복제 지연 알림 기준(초). 이 값을 300초 넘게 초과하면 알림"
+  type        = number
+  default     = 60
 }

@@ -1,31 +1,79 @@
-# [outputs.tf] 다른 모듈·운영자가 참조하는 출력값 (envs 루트에서 다른 모듈 입력으로 배선됨)
+# =============================================================================
+# modules/aws/edge/outputs.tf — 인증서 ARN, ALB 보안 그룹, CloudFront
+# =============================================================================
 
-# 퍼블릭 Hosted Zone ID (aws/traffic 입력)
-output "route53_zone_id" {
-  description = "Route 53 public hosted zone ID"
-  value       = aws_route53_zone.this.zone_id
+output "zone_id" {
+  description = "Route 53 호스팅 영역 ID"
+  value       = data.aws_route53_zone.main.zone_id
 }
 
-# 레지스트라 NS 위임에 등록할 네임서버
-output "route53_name_servers" {
-  description = "Route 53 name servers for registrar NS delegation"
-  value       = aws_route53_zone.this.name_servers
+output "acm_cf_certificate_arn" {
+  description = "CloudFront 인증서 ARN (us-east-1, 검증 완료 후 값)"
+  value       = aws_acm_certificate_validation.cf.certificate_arn
 }
 
-# origin.<domain> 인증서 ARN (ALB Ingress에 사용)
-output "origin_acm_certificate_arn" {
-  description = "Validated regional ACM certificate ARN for origin.<domain>"
-  value       = aws_acm_certificate_validation.origin.certificate_arn
+output "acm_alb_certificate_arn" {
+  description = "ALB 인증서 ARN (서울, 검증 완료 후 값). LBC 는 Ingress tls.hosts 로 자동 탐색"
+  value       = aws_acm_certificate_validation.alb.certificate_arn
 }
 
-# CloudFront용 ALB SG ID (LBC Ingress 어노테이션에 사용)
-output "alb_cf_security_group_id" {
-  description = "ALB CloudFront/VPC-Origin security group ID"
-  value       = aws_security_group.alb_cf.id
+output "alb_security_group_id" {
+  description = "ALB 보안 그룹 ID"
+  value       = aws_security_group.alb.id
 }
 
-# Route 53 헬스체크용 ALB SG ID
-output "alb_r53hc_security_group_id" {
-  description = "ALB Route 53 health check security group ID"
-  value       = aws_security_group.alb_r53hc.id
+output "alb_security_group_name" {
+  description = "gitops Ingress alb.ingress.kubernetes.io/security-groups 에 넣는 이름"
+  value       = aws_security_group.alb.name
+}
+
+output "cloudfront_distribution_id" {
+  description = "CloudFront 배포 ID (create_cloudfront = false 면 null). 캐시 무효화에 사용"
+  value       = one(aws_cloudfront_distribution.main[*].id)
+}
+
+output "cloudfront_domain_name" {
+  description = "CloudFront 기본 도메인 (*.cloudfront.net)"
+  value       = one(aws_cloudfront_distribution.main[*].domain_name)
+}
+
+output "cloudfront_hosted_zone_id" {
+  description = "CloudFront Alias 대상 호스팅 영역 ID (create_cloudfront = false 면 null). aws/traffic failover Primary Alias 에 사용"
+  value       = one(aws_cloudfront_distribution.main[*].hosted_zone_id)
+}
+
+# -----------------------------------------------------------------------------
+# 운영 도구 내부 진입 (ops.tf)
+# -----------------------------------------------------------------------------
+output "ops_zone_id" {
+  description = "PHZ ops.<도메인> ID"
+  value       = aws_route53_zone.ops.zone_id
+}
+
+output "acm_ops_certificate_arn" {
+  description = "*.ops 인증서 ARN (서울, 검증 완료 후 값). LBC 는 운영 Ingress tls.hosts 로 자동 탐색"
+  value       = aws_acm_certificate_validation.ops.certificate_arn
+}
+
+output "alb_ops_name" {
+  description = "gitops 운영 Ingress alb.ingress.kubernetes.io/load-balancer-name 에 넣는 이름 (32자)"
+  value       = local.ops_names["alb_ops"]
+}
+
+output "alb_ops_security_group_name" {
+  description = "gitops 운영 Ingress alb.ingress.kubernetes.io/security-groups 에 넣는 이름"
+  value       = aws_security_group.alb_ops.name
+}
+
+# -----------------------------------------------------------------------------
+# WAF (waf.tf)
+# -----------------------------------------------------------------------------
+output "waf_web_acl_arn" {
+  description = "CloudFront WAF Web ACL ARN (us-east-1, enable_waf = false 면 null)"
+  value       = one(aws_wafv2_web_acl.cf[*].arn)
+}
+
+output "waf_mode" {
+  description = "WAF 동작 모드 (count / block)"
+  value       = var.waf_mode
 }

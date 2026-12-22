@@ -1,21 +1,46 @@
-# [locals.tf] naming 모듈 호출 및 파일 전반에서 쓰는 로컬 값 (이름·태그 규칙 단일화 목적)
-
-# naming 모듈: 공통 변수로 리소스 이름·태그(라벨)를 표준 규칙대로 생성 — 직접 문자열로 이름 짓지 말 것
 module "naming" {
   source = "../../naming"
 
   project       = var.project
-  cloud         = "aws"
   env           = var.env
-  dr_role       = "primary"
+  cloud         = var.cloud
+  dr_role       = var.dr_role
   team          = var.team
   owner         = var.owner
   cost_center   = var.cost_center
   managed_by    = var.managed_by
+  tier          = var.tier
   lifecycle_tag = var.lifecycle_tag
+  part          = var.part
 }
 
-# 이 모듈 식별용 root_name 등 로컬 값
+data "aws_caller_identity" "current" {}
+
+data "aws_elb_service_account" "current" {}
+
 locals {
-  root_name = "modules/aws/traffic"
+  names = {
+    logs_s3     = "${module.naming.prefix}-sec-cmn-s3-logs-${var.bucket_suffix}"
+    waf_logs_s3 = "aws-waf-logs-${module.naming.prefix}-cf-${var.bucket_suffix}"
+    notice_s3   = "${module.naming.prefix}-sec-web-s3-notice-${var.bucket_suffix}"
+  }
+
+  # 11개 공통 태그 (tflint aws_resource_missing_tags 검사를 위해 var.* 로 직접 조합)
+  cmn_tags = {
+    project     = var.project
+    env         = var.env
+    cloud       = var.cloud
+    dr_role     = var.dr_role
+    team        = var.team
+    owner       = var.owner
+    cost_center = var.cost_center
+    managed_by  = var.managed_by
+    tier        = "cmn"
+    lifecycle   = var.lifecycle_tag
+    part        = var.part
+  }
+
+  web_tags = merge(local.cmn_tags, {
+    tier = "web"
+  })
 }
